@@ -116,9 +116,9 @@ _COMMAND_KINDS: dict[str, re.Pattern] = {
       | \bgh\s+repo\s+delete\b
     """, re.X | re.I),
     AUREN: re.compile(r"""
-        \bauren-ctl\s+(?!status\b)|\bauren\s+(ask|chat|config|update|browser\s+(setup|use))\b   # answering for the user, speaking as
-      | \bauren(\.sock|/auren\.sock)|\btools\.sock|\.config/auren\b             # them, or changing how much
-      | -m\s+auren\b|\b(from|import)\s+auren\b                          # it asks
+        \bauren-ctl\s+(?!status\b)|\bauren\s+(ask|chat|config|update|setup|phone|browser\s+(setup|use))\b   # answering for the user, speaking as
+      | \bauren(\.sock|/auren\.sock)|\btools\.sock|\.config/auren\b|\.local/(state|share)/auren\b            # them, or changing how much
+      | -m\s+auren\b|\b(from|import)\s+auren\b                                                               # it asks
     """, re.X | re.I),
     FILES: re.compile(r"""
         \brm\s|\brmdir\b|\bunlink\b|\btruncate\b                      # deleting
@@ -130,6 +130,11 @@ _COMMAND_KINDS: dict[str, re.Pattern] = {
     """, re.X | re.I),
     SECRETS: re.compile(r"""
         \.env\b|\bapi[_-]?key\b|\bsecret|\bpassword|\btoken\b|\.ssh/|\bsecret-tool\b
+      | \.(pem|key|p12|pfx|jks|keystore|kdbx|ppk)(?=$|[\s"'`;&|<>):])
+      | (^|[\s/"'`=])id_(rsa|dsa|ecdsa|ed25519)(_sk)?(?=$|[\s"'`;&|<>):])
+      | (^|[\s/"'`=])\.(gnupg|password-store|aws|kube)/
+      | (^|[\s/"'`=])\.(netrc|pgpass)(?=$|[\s"'`;&|<>):])
+      | (^|[\s/"'`=])\.docker/config\.json(?=$|[\s"'`;&|<>):])
     """, re.X | re.I),
 }
 
@@ -265,10 +270,11 @@ def _is_place(path: str) -> bool:
 
 
 def _is_auren(path: str) -> bool:
-    """Auren's own config folder (its approval level, its secrets) or anything in it."""
-    from .config import CONFIG_DIR
+    """Auren's own config, state, or data folder (its approval level, secrets, keys, updater config) or anything in it."""
+    from .config import CONFIG_DIR, DATA_HOME, STATE_DIR
     real = os.path.realpath(path)
-    return any(real == d or real.startswith(d + "/") for d in {str(CONFIG_DIR), os.path.realpath(CONFIG_DIR)})
+    roots = {str(d) for d in (CONFIG_DIR, STATE_DIR, DATA_HOME)} | {os.path.realpath(d) for d in (CONFIG_DIR, STATE_DIR, DATA_HOME)}
+    return any(real == d or real.startswith(d + "/") for d in roots)
 
 
 def _read(command: str, cwd: str | None) -> dict[str, str] | None:
