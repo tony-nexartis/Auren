@@ -33,9 +33,9 @@ for arg in "$@"; do
   case "$arg" in
     --dev) mode=dev ;;
     --check) mode=check ;;
-    --browser|--no-browser|--keys=super|--keys=alt|--no-keys|--yes|--brain=auto|--brain=claude|--brain=codex)
+    --browser|--no-browser|--keys=super|--keys=alt|--no-keys|--yes|--brain=auto|--brain=omarchy|--brain=claude|--brain=codex)
       setup_args+=("$arg") ;;
-    *) echo "usage: $0 [--dev|--check] [--browser|--no-browser] [--keys=super|--keys=alt|--no-keys] [--brain=auto|claude|codex] [--yes]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--dev|--check] [--browser|--no-browser] [--keys=super|--keys=alt|--no-keys] [--brain=auto|omarchy|claude|codex] [--yes]" >&2; exit 2 ;;
   esac
 done
 

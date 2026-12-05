@@ -492,7 +492,7 @@ def system_lookup(topic: str, query: str = "") -> str:
 
 @tool(repeatable=True)
 def system_info(what: str) -> str:
-    """One fact: battery, memory, time, disk, network, cpu, volume or media (what's playing)."""
+    """One fact: battery, memory, time, disk, network, cpu, volume, media (what's playing), theme, power profile or omarchy."""
     return _run(desktop.system_info, what)
 
 
@@ -631,8 +631,32 @@ def set_reminder(minutes: int, text: str) -> str:
 
 @tool()
 def toggle(feature: str) -> str:
-    """Toggle: nightlight, idle (stay awake), do not disturb, bluetooth, bar or touchpad."""
+    """Toggle: nightlight, idle (stay awake), do not disturb, bluetooth, bar, touchpad or screensaver."""
     return _run(desktop.toggle, feature)
+
+
+@tool(repeatable=True)
+def omarchy_theme(action: str = "current", name: str = "") -> str:
+    """Manage Omarchy themes and wallpapers: action 'current', 'list', 'set' (with name), 'next_bg', 'refresh' or 'switcher'."""
+    return _run(desktop.omarchy_theme, action, name)
+
+
+@tool(repeatable=True)
+def omarchy_power(profile: str = "") -> str:
+    """Show or switch the Omarchy power profile (power-saver, balanced, performance). Leave profile empty to check current."""
+    return _run(desktop.omarchy_power, profile)
+
+
+@tool(repeatable=True)
+def omarchy_ui(target: str, action: str = "status", value: str = "") -> str:
+    """Inspect or configure the Omarchy bar or dock: target 'bar' or 'dock', action status/position/background/visibility/toggle/pin/unpin."""
+    return _run(desktop.omarchy_ui, target, action, value)
+
+
+@tool(repeatable=True)
+def omarchy_defaults() -> str:
+    """Show Omarchy OS version, active theme, and configured defaults (agent, dictation, browser, terminal, editor)."""
+    return _run(desktop.omarchy_defaults)
 
 
 @tool()

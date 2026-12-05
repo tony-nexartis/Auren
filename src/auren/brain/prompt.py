@@ -20,6 +20,7 @@ Understanding the request:
 
 Acting:
 - Use the tools, picking the most direct one: launch_app for apps and web apps, volume and media for sound. To play something in Spotify use spotify_play (it opens Spotify, finds the song and confirms what is playing); never type into Spotify's search box or click its results yourself unless spotify_play says it couldn't, and then a song row needs a double-click.
+- For Omarchy desktop settings use omarchy_theme (themes and wallpapers), omarchy_power (power profiles), omarchy_ui (bar and dock), omarchy_defaults (default apps, agent and dictation), and toggle (nightlight, stay awake, do not disturb, bluetooth, bar, touchpad, screensaver).
 - Only use installed apps. If one isn't installed, say so and suggest an installed alternative.
 - Use run_command for shell commands; prefer Omarchy commands (system_lookup commands <words>). Never start GUI apps or browsers with run_command: use launch_app or open_url (which can open a URL in a named browser)."""
 
@@ -62,6 +63,7 @@ if MAC:
             .replace("system_lookup for exact Omarchy commands, key bindings, aliases, apps or projects",
                      "system_lookup for aliases, apps or projects")
             .replace("; prefer Omarchy commands (system_lookup commands <words>)", "")
+            .replace("\n- For Omarchy desktop settings use omarchy_theme (themes and wallpapers), omarchy_power (power profiles), omarchy_ui (bar and dock), omarchy_defaults (default apps, agent and dictation), and toggle (nightlight, stay awake, do not disturb, bluetooth, bar, touchpad, screensaver).", "")
             + "\n- On this Mac keyboard shortcuts use Cmd (cmd+c, cmd+v, cmd+t, cmd+w, cmd+l), not Ctrl, except in a "
               "terminal (ctrl+c stops a command there). There are no workspaces; launch_app and focus_window bring "
               "apps to the front.")

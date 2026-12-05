@@ -35,12 +35,13 @@ import tomlkit
 
 from .config import CONFIG_FILE
 from .config import SETTINGS as LEGACY
+from .ears import EARS_BACKENDS
 from .safety import LEVELS as SAFETY_LEVELS
 from .voice import DEFAULT_VOICE, TUNING, VOICES
 
 log = logging.getLogger("auren.settings")
 
-MODES = ("auto", "claude", "codex")                       # Brain.MODES
+MODES = ("auto", "omarchy", "claude", "codex")            # Brain.MODES
 EFFORTS = ("low", "medium", "high", "xhigh", "max")       # Brain.EFFORTS
 CODEX_EFFORTS = ("minimal", "low", "medium", "high", "xhigh")   # Brain.CODEX_EFFORTS
 
@@ -144,8 +145,13 @@ KEYS = [
         "Send by itself when you stop talking (false: after 3 s of quiet it reminds you to press Super+A, after 12 s it sends)"),
     Key("listen.autosend_after", "autosendAfter", 5, _number(1, 15),
         "With autosend on: seconds without new words before it sends, 1 to 15"),
-    Key("brain.mode", "brain", "auto", _choice(*MODES), "Who answers: auto (Claude Code, Codex when Claude hits a limit), claude or codex"),
-    Key("brain.effort", "effort", "low", _choice(*EFFORTS), "Claude's effort: low, medium, high, xhigh or max"),
+    Key("listen.backend", "listen.backend", "auto", _choice(*EARS_BACKENDS),
+        "Speech-to-text backend: auto (AssemblyAI if key is set, else Omarchy's Superwhisper), omarchy, superwhisper or assemblyai"),
+    Key("brain.mode", "brain", "auto", _choice(*MODES),
+        "Who answers: omarchy (Omarchy's default agent, e.g. agy via ACP), auto (Claude Code, Codex on limit, or Omarchy ACP), claude or codex"),
+    Key("brain.omarchy_model", "brain.omarchy_model", "gemini-4-hydrogen-low", _model,
+        "Model for Omarchy's ACP agent (e.g. gemini-4-hydrogen-low, gemini-4-carbon-low, gemini-4-neon-low)"),
+    Key("brain.effort", "effort", "low", _choice(*EFFORTS), "Claude / Omarchy ACP effort: low, medium, high, xhigh or max"),
     Key("brain.claude_model", "brain.claude_model", "haiku", _model,
         "Claude Code's --model: haiku, sonnet, opus, or a full model id"),
     Key("brain.codex_model", "brain.codex_model", "gpt-6-luna", _model, "Codex's model (codex exec -m)"),

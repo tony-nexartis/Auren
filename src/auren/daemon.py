@@ -122,7 +122,8 @@ class Daemon:
         s = self.settings
         self.tools.level = s["safety"]
         self.brain = Brain(self.tools, SESSION, mode=s["brain"], effort=s["effort"], claude_model=s["brain.claude_model"],
-                           codex_model=s["brain.codex_model"], codex_effort=s["brain.codex_effort"])
+                           codex_model=s["brain.codex_model"], codex_effort=s["brain.codex_effort"],
+                           omarchy_model=s["brain.omarchy_model"])
         self._keys_lock = threading.Lock()            # macOS: one talk-key tap at a time (_listen_for_keys)
         self.voice = None
         self.speak_enabled = speak                    # False: started with --quiet, the voice isn't even loaded
@@ -140,9 +141,11 @@ class Daemon:
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
         tmp = STATE_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps({"state": state, "detail": detail, "since": time.time(), "pid": os.getpid(),
-                                   "brain": "codex" if self.brain.using_backup else "claude",
+                                   "brain": self._brain_name(),
                                    "mode": self.brain.mode, "effort": self.brain.primary.effort, "codexModel": self.brain.backup.model,
-                                   "codexEffort": self.brain.backup.effort, "voice": self.voice_on,
+                                   "codexEffort": self.brain.backup.effort,
+                                   "omarchyModel": getattr(getattr(self.brain, "acp", None), "model", ""),
+                                   "voice": self.voice_on,
                                    "safety": self.tools.level,
                                    "voiceName": self.voice.name if self.voice else self.settings["voiceName"],
                                    "voices": list(VOICES),
@@ -383,7 +386,7 @@ class Daemon:
         if cmd == "brain":
             mode = arg.strip()
             if mode not in Brain.MODES:
-                return "usage: brain auto|claude|codex"
+                return "usage: brain auto|omarchy|claude|codex"
             self.brain.mode = mode
             self._save({"brain": mode})
             asyncio.create_task(self._warm())
@@ -418,7 +421,7 @@ class Daemon:
             return self.yes_no(cmd == "yes", Turn("desk"), "button")
         if cmd == "status":
             return json.dumps({"state": self.state, "detail": self.detail,
-                               "brain": "codex" if self.brain.using_backup else "claude",
+                               "brain": self._brain_name(),
                                "mode": self.brain.mode, "effort": self.brain.primary.effort,
                                "voice": self.voice_on, "safety": self.tools.level})
         if cmd == "reload":
@@ -519,6 +522,9 @@ class Daemon:
                 self.voice.stop()
         self.brain.mode = new["brain"]
         self.brain.set_codex(new["brain.codex_model"], new["brain.codex_effort"])
+        omarchy_changed = new["brain.omarchy_model"] != old["brain.omarchy_model"]
+        if omarchy_changed:
+            self.brain.acp.model = new["brain.omarchy_model"]
         claude = {}
         if new["effort"] != old["effort"]:
             claude["effort"] = new["effort"]
@@ -526,6 +532,8 @@ class Daemon:
             claude["model"] = new["brain.claude_model"]
         if claude:
             asyncio.create_task(self._set_claude(**claude))
+        elif omarchy_changed:
+            asyncio.create_task(self._restart_brain(self.brain.set_omarchy, new["brain.omarchy_model"], new["effort"]))
         elif new["brain"] != old["brain"]:
             asyncio.create_task(self._warm())
         if any(new.get(k) != old.get(k) for k in PHONE_KEYS):
@@ -594,6 +602,8 @@ class Daemon:
                 asyncio.create_task(self.release())
         session = self.listening = Listening(self.vocab, on_level=self.level.set, on_end=ended if hands_free else None,
                                              audio=audio)
+        if hasattr(session, "backend_mode"):
+            session.backend_mode = self.settings.get("listen.backend", "auto")
         session.on_partial = lambda _text: self._show_listening(session, fresh)
         self._reminding = False
         try:
@@ -695,7 +705,7 @@ class Daemon:
             log.error("brain didn't start: %s", e)
 
     def _brain_name(self) -> str:
-        return "codex" if self.brain.using_backup else "claude"
+        return getattr(self.brain, "active_name", "codex" if self.brain.using_backup else "claude")
 
     def _fresh(self) -> None:
         """A new conversation: what was asked in the old one can't be answered, and its notes are gone."""
@@ -908,7 +918,7 @@ class Daemon:
             log.info("cancelled while %s", "working" if tools else "thinking")
             self._history({"at": time.time(), "source": source, "transcript": text, "reply": "(cancelled)",
                            "tools": tools, "heard_s": heard_s, "think_s": round(time.perf_counter() - t0, 2),
-                           "brain": "codex" if self.brain.using_backup else "claude"})
+                           "brain": self._brain_name()})
             if not self.listening:            # the talk key may already have started the next listen
                 self.idle("cancelled")
             return
@@ -923,7 +933,7 @@ class Daemon:
         self.tools.replied(SESSION, reply)
         self._history({"at": time.time(), "source": source, "transcript": text, "reply": reply, "tools": tools,
                        "heard_s": heard_s, "think_s": round(think_s, 2),
-                       "brain": "codex" if self.brain.using_backup else "claude"})
+                       "brain": self._brain_name()})
         if reply:
             await self._say(reply, turn)
         else:

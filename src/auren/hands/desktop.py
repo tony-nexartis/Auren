@@ -441,9 +441,11 @@ def reminder(minutes: int, text: str) -> str:
 TOGGLES = {"nightlight": ["omarchy-toggle-nightlight"], "night light": ["omarchy-toggle-nightlight"],
            "idle": ["omarchy-toggle-idle"], "stay awake": ["omarchy-toggle-idle", "stay-awake"],
            "do not disturb": ["omarchy-toggle-notification-silencing"],
+           "dnd": ["omarchy-toggle-notification-silencing"],
            "notifications": ["omarchy-toggle-notification-silencing"],
            "bluetooth": ["omarchy-bluetooth-power", "toggle"], "bar": ["omarchy-toggle-bar"],
-           "touchpad": ["omarchy-toggle-touchpad"]}
+           "waybar": ["omarchy-toggle-bar"], "touchpad": ["omarchy-toggle-touchpad"],
+           "screensaver": ["omarchy-launch-screensaver"], "screen saver": ["omarchy-launch-screensaver"]}
 
 
 def toggle(feature: str) -> str:
@@ -459,10 +461,159 @@ def lock_screen() -> str:
     return "locking the screen"
 
 
+# --- Omarchy OS desktop controls --------------------------------------------------------
+
+def omarchy_theme(action: str = "current", name: str = "") -> str:
+    """Omarchy themes and backgrounds: action current, list, set, next_bg, refresh or switcher."""
+    act = action.strip().lower().replace("-", "_").replace(" ", "_")
+    if act in ("current", "status", "get", ""):
+        cur = sh(["omarchy", "theme", "current"]).strip()
+        bg = sh(["omarchy", "theme", "bg", "current"], check=False).strip()
+        return f"theme: {cur}" + (f" (background: {Path(bg).name})" if bg else "")
+    if act == "list":
+        themes = [t.strip() for t in sh(["omarchy", "theme", "list"]).splitlines() if t.strip()]
+        return f"installed themes ({len(themes)}): " + ", ".join(themes)
+    if act == "set":
+        q = name.strip()
+        if not q:
+            raise DesktopError("name a theme to set (use omarchy_theme list to see installed themes)")
+        themes = [t.strip() for t in sh(["omarchy", "theme", "list"]).splitlines() if t.strip()]
+        ql = q.lower()
+        qn = re.sub(r"[^a-z0-9]+", "", ql)
+        match = (
+            next((t for t in themes if t.lower() == ql), None)
+            or next((t for t in themes if re.sub(r"[^a-z0-9]+", "", t.lower()) == qn), None)
+            or next((t for t in themes if t.lower().startswith(ql)), None)
+            or next((t for t in themes if ql in t.lower()), None)
+        )
+        if not match:
+            raise DesktopError(f"no theme matching '{q}'; installed: {', '.join(themes)}")
+        sh(["omarchy", "theme", "set", match], timeout=30)
+        return f"theme set to {match}"
+    if act in ("next_bg", "next_background", "bg_next", "next", "wallpaper"):
+        sh(["omarchy", "theme", "bg", "next"], timeout=15)
+        bg = sh(["omarchy", "theme", "bg", "current"], check=False).strip()
+        return f"switched background to {Path(bg).name}" if bg else "switched to next background"
+    if act == "refresh":
+        sh(["omarchy", "theme", "refresh"], timeout=20)
+        return "refreshed current Omarchy theme"
+    if act == "switcher":
+        spawn(["omarchy", "theme", "switcher"])
+        return "opened Omarchy theme switcher"
+    raise DesktopError(f"unknown theme action '{action}'; use current, list, set, next_bg, refresh or switcher")
+
+
+_POWER_ALIASES = {
+    "saver": "power-saver", "power saver": "power-saver", "powersaver": "power-saver", "low": "power-saver",
+    "balance": "balanced", "normal": "balanced", "default": "balanced",
+    "perf": "performance", "high": "performance", "fast": "performance",
+}
+
+
+def omarchy_power(profile: str = "") -> str:
+    """Read or set the Omarchy power profile (power-saver, balanced, performance)."""
+    rows = [line.split("\t") for line in sh(["omarchy", "powerprofiles", "list", "--active-state"]).splitlines()
+            if line.strip()]
+    avail = [r[0].strip() for r in rows if r]
+    active = next((r[0].strip() for r in rows if len(r) > 1 and r[1].strip() == "1"), "")
+    q = profile.strip().lower()
+    if not q or q in ("status", "current", "list", "get"):
+        return f"power profile: {active or 'unknown'} (available: {', '.join(avail) or 'none'})"
+    target = _POWER_ALIASES.get(q, q)
+    if avail and target not in avail:
+        raise DesktopError(f"power profile '{profile}' isn't available here; available: {', '.join(avail)}")
+    sh(["omarchy", "powerprofiles", "set", "autodetect", target])
+    return f"power profile set to {target}"
+
+
+def omarchy_ui(target: str, action: str = "status", value: str = "") -> str:
+    """Configure the Omarchy bar or dock: target 'bar' or 'dock', action status/position/background/visibility/toggle/pin/unpin."""
+    tgt = target.strip().lower()
+    act = action.strip().lower().replace("-", "_")
+    val = value.strip().lower()
+    if tgt == "bar":
+        if act in ("status", "get", ""):
+            pos = sh(["omarchy", "bar", "position"]).strip()
+            bg = sh(["omarchy", "bar", "background"]).strip()
+            return f"bar: position {pos}, background {bg}"
+        if act == "position":
+            if val not in ("top", "bottom", "left", "right"):
+                raise DesktopError("bar position must be top, bottom, left or right")
+            sh(["omarchy", "bar", "position", val])
+            return f"bar moved to {val}"
+        if act == "background":
+            if val not in ("opaque", "glassy", "none", "cycle"):
+                raise DesktopError("bar background must be opaque, glassy, none or cycle")
+            sh(["omarchy", "bar", "background", val])
+            return f"bar background set to {val}"
+        if act == "toggle":
+            sh(["omarchy-toggle-bar"])
+            return "toggled bar"
+        raise DesktopError(f"unknown bar action '{action}'; use status, position, background or toggle")
+    if tgt == "dock":
+        if act in ("status", "get", ""):
+            pos = sh(["omarchy", "dock", "position"]).strip()
+            vis = sh(["omarchy", "dock", "visibility"]).strip()
+            return f"dock: position {pos}, visibility {vis}"
+        if act == "position":
+            if val not in ("top", "bottom", "left", "right"):
+                raise DesktopError("dock position must be top, bottom, left or right")
+            sh(["omarchy", "dock", "position", val])
+            return f"dock moved to {val}"
+        if act == "visibility":
+            if val not in ("always", "first-app", "hidden", "off"):
+                raise DesktopError("dock visibility must be always, first-app, hidden or off")
+            sh(["omarchy", "dock", "visibility", val])
+            return f"dock visibility set to {val}"
+        if act == "background":
+            if val not in ("auto", "glassy", "none"):
+                raise DesktopError("dock background must be auto, glassy or none")
+            sh(["omarchy", "dock", "background", val])
+            return f"dock background set to {val}"
+        if act in ("pin", "unpin"):
+            app_id = value.strip()
+            if not app_id:
+                raise DesktopError(f"give a desktop id to {act} on the dock")
+            sh(["omarchy", "dock", act, app_id])
+            return f"{'pinned' if act == 'pin' else 'unpinned'} {app_id} on the dock"
+        raise DesktopError(f"unknown dock action '{action}'; use status, position, visibility, background, pin or unpin")
+    raise DesktopError("target must be 'bar' or 'dock'")
+
+
+def omarchy_defaults() -> str:
+    """Report Omarchy OS version, active theme, power profile, and configured defaults (agent, dictation, browser, terminal, editor)."""
+    ver = sh(["omarchy", "version"], check=False).strip()
+    theme = sh(["omarchy", "theme", "current"], check=False).strip()
+    defaults = (Profile().static().get("defaults") or {})
+    agent_file = HOME / ".config/omarchy/defaults/agent"
+    dictation_file = HOME / ".config/omarchy/defaults/dictation"
+    agent = agent_file.read_text().strip() if agent_file.exists() else defaults.get("coding_agent")
+    dictation = dictation_file.read_text().strip() if dictation_file.exists() else defaults.get("dictation")
+    bits = []
+    if ver:
+        bits.append(f"Omarchy {ver}")
+    if theme:
+        bits.append(f"theme {theme}")
+    if agent:
+        bits.append(f"agent {agent}")
+    if dictation:
+        bits.append(f"dictation {dictation}")
+    for key in ("browser", "terminal", "editor"):
+        if defaults.get(key):
+            bits.append(f"{key} {defaults[key]}")
+    return ", ".join(bits) if bits else "Omarchy defaults unavailable"
+
+
 # --- information ------------------------------------------------------------------------
 
 def system_info(what: str) -> str:
     what = what.lower()
+    if "theme" in what or "wallpaper" in what or "background" in what:
+        return omarchy_theme("current")
+    if "profile" in what:
+        return omarchy_power("")
+    if "omarchy" in what or "default" in what:
+        return omarchy_defaults()
     live = Profile().live()
     if "batter" in what or "power" in what:
         p = live["power"]
@@ -487,7 +638,7 @@ def system_info(what: str) -> str:
     if "volume" in what:
         a = live["audio"]
         return f"volume {a['volume_percent']}%" + (" (muted)" if a["muted"] else "")
-    raise DesktopError("ask for battery, memory, time, disk, network, cpu, volume or media")
+    raise DesktopError("ask for battery, memory, time, disk, network, cpu, volume, media, theme, power profile or omarchy")
 
 
 if sys.platform == "darwin":

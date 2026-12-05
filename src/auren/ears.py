@@ -27,9 +27,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
+import shutil
 import signal
+import subprocess
+import tempfile
 import time
+import wave
 from collections.abc import Callable
+from pathlib import Path
 from urllib.parse import urlencode
 
 import numpy as np
@@ -37,6 +43,39 @@ import websockets
 
 from .config import CONFIG_DIR, DATA, MAC, secret
 from .live import loudness
+
+EARS_BACKENDS = ("auto", "omarchy", "superwhisper", "assemblyai")
+SUPERWHISPER_SILENCE = 1.8                 # seconds of silence after speech to auto-end hands-free mode
+
+
+def omarchy_default_dictation() -> str:
+    """The default dictation backend configured in Omarchy (~/.config/omarchy/defaults/dictation), or ''."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "omarchy/defaults/dictation"
+    try:
+        return path.read_text(errors="replace").strip().splitlines()[0].strip().lower()
+    except (OSError, IndexError):
+        return ""
+
+
+def resolve_ears_backend(configured: str = "auto") -> str:
+    """Pick the active speech-to-text backend ('superwhisper' or 'assemblyai')."""
+    mode = (configured or "auto").strip().lower()
+    if mode == "assemblyai":
+        return "assemblyai"
+    if mode == "superwhisper":
+        return "superwhisper"
+    if mode == "omarchy":
+        if omarchy_default_dictation() == "superwhisper" and shutil.which("superwhisper"):
+            return "superwhisper"
+        if shutil.which("superwhisper") and not secret("ASSEMBLYAI_API_KEY"):
+            return "superwhisper"
+        return "assemblyai"
+    # auto: preserve AssemblyAI when an API key is configured; otherwise use Omarchy's Superwhisper.
+    if secret("ASSEMBLYAI_API_KEY"):
+        return "assemblyai"
+    if shutil.which("superwhisper"):
+        return "superwhisper"
+    return "assemblyai"
 
 USER_VOCAB = CONFIG_DIR / "vocab.txt"     # the user's own words (names, projects), most important first
 RATE, CHUNK = 16000, 1600                  # 50 ms of 16-bit mono
@@ -95,13 +134,18 @@ class Listening:
 
     def __init__(self, vocab: list[str], on_partial: Callable[[str], None] | None = None, source: list[str] | None = None,
                  on_level: Callable[[float], None] | None = None, on_end: Callable[[], None] | None = None,
-                 audio: asyncio.Queue[bytes | None] | None = None):
+                 audio: asyncio.Queue[bytes | None] | None = None, backend: str = "auto"):
         self.vocab, self.on_partial, self.on_level, self.on_end = vocab, on_partial, on_level, on_end
         self.source = source or []           # extra pw-record args (e.g. --target) for testing
         self.audio = audio
+        self.backend_mode = backend
+        self.backend = "assemblyai"
         self.mic: asyncio.subprocess.Process | None = None
         self.ws = None
         self.queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self._pcm = bytearray()
+        self._speech_seen = False
+        self._hands_free_ended = False
         self.finals: list[str] = []
         self.partial = ""                    # the turn in progress (empty again once it's final)
         self.opened_at = 0.0
@@ -118,9 +162,15 @@ class Listening:
         self.error: str | None = None
 
     async def start(self) -> None:
-        key = secret("ASSEMBLYAI_API_KEY")
-        if not key:
-            raise RuntimeError("no AssemblyAI key (ASSEMBLYAI_API_KEY in ~/.config/auren/secrets.env)")
+        self.backend = resolve_ears_backend(self.backend_mode)
+        if self.backend == "assemblyai":
+            key = secret("ASSEMBLYAI_API_KEY")
+            if not key:
+                raise RuntimeError("no speech-to-text backend ready (install Superwhisper or set ASSEMBLYAI_API_KEY)")
+        else:
+            key = ""
+            if not shutil.which("superwhisper"):
+                raise RuntimeError("superwhisper isn't installed (omarchy install dictation superwhisper)")
         self.opened_at = time.perf_counter()
         if self.audio is not None:
             self._tasks.append(asyncio.create_task(self._read_audio()))
@@ -134,7 +184,22 @@ class Listening:
                     "pw-record", *self.source, "--raw", "--rate", str(RATE), "--channels", "1", "--format", "s16", "-",
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             self._tasks.append(asyncio.create_task(self._read_mic()))
-        self._tasks.append(asyncio.create_task(self._stream(f"{URL}?{urlencode(connection_params(self.vocab, self.on_end is not None))}", key)))
+        if self.backend == "assemblyai":
+            self._tasks.append(asyncio.create_task(self._stream(f"{URL}?{urlencode(connection_params(self.vocab, self.on_end is not None))}", key)))
+        else:
+            self._tasks.append(asyncio.create_task(self._collect_local()))
+
+    async def _collect_local(self) -> None:
+        """Buffer 16 kHz PCM chunks for local/Omarchy Superwhisper transcription on finish()."""
+        try:
+            while (chunk := await self.queue.get()) is not None:
+                self._pcm.extend(chunk)
+                if self.on_end and self._speech_seen and not self._hands_free_ended:
+                    if time.perf_counter() - self.last_voice_at >= SUPERWHISPER_SILENCE:
+                        self._hands_free_ended = True
+                        self.on_end()
+        finally:
+            self._done.set()
 
     async def _read_mic(self) -> None:
         while chunk := await self.mic.stdout.read(CHUNK):
@@ -239,15 +304,64 @@ class Listening:
             self.floor = min(self.floor, level)
         if level >= self.floor + SPEECH_ABOVE:
             self.last_voice_at = time.perf_counter()
+            self._speech_seen = True
 
     @property
     def quiet_seconds(self) -> float:
         """How long no new words have come in; before the first word, how long it has been listening. Up to
         TAIL after the last new word, a mic that still sounds like speech counts as words not written yet."""
+        if self.backend == "superwhisper":
+            if self.last_voice_at:
+                return time.perf_counter() - self.last_voice_at
+            return time.perf_counter() - self.opened_at
         if not self.last_word_at:
             return time.perf_counter() - self.opened_at
         talking = min(self.last_voice_at, self.last_word_at + TAIL)
         return time.perf_counter() - max(self.last_word_at, talking)
+
+    def _transcribe_superwhisper(self, pcm: bytes, timeout: float) -> str:
+        """Write captured 16 kHz mono PCM to a private temp WAV and transcribe via Omarchy's Superwhisper CLI."""
+        if len(pcm) < RATE * 2 // 6:   # < ~160 ms
+            return ""
+        fd, wav_path = tempfile.mkstemp(prefix="auren-stt-", suffix=".wav")
+        os.chmod(wav_path, 0o600)
+        os.close(fd)
+        try:
+            with wave.open(wav_path, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(RATE)
+                w.writeframes(pcm)
+            res = subprocess.run(["superwhisper", "transcribe", wav_path], capture_output=True, text=True, timeout=15)
+            if res.returncode != 0:
+                self.error = (res.stderr or res.stdout or "superwhisper transcribe failed").strip()[:200]
+                return ""
+            sid = json.loads(res.stdout).get("session_id")
+            deadline = time.monotonic() + max(timeout, 15.0)
+            while time.monotonic() < deadline:
+                time.sleep(0.15)
+                st_res = subprocess.run(["superwhisper", "status"], capture_output=True, text=True, timeout=5)
+                if st_res.returncode != 0:
+                    continue
+                st = json.loads(st_res.stdout)
+                last = st.get("last") or {}
+                if st.get("phase") == "idle" and (sid is None or last.get("session_id") == sid):
+                    if last.get("error"):
+                        self.error = f"superwhisper: {last['error']}"[:200]
+                        return ""
+                    rd_res = subprocess.run(["superwhisper", "read"], capture_output=True, text=True, timeout=5)
+                    if rd_res.returncode == 0 and rd_res.stdout.strip():
+                        data = json.loads(rd_res.stdout)
+                        return str(data.get("text") or data.get("prepared") or data.get("raw") or "").strip()
+                    return ""
+            self.error = "superwhisper didn't finish in time"
+            return ""
+        except Exception as e:  # noqa: BLE001
+            self.error = f"superwhisper error: {e}"[:200]
+            return ""
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(wav_path)
 
     async def finish(self, timeout: float = 8) -> str:
         """Key released: stop the mic, let the last audio and ForceEndpoint through, return the text."""
@@ -256,6 +370,15 @@ class Listening:
             self.mic.send_signal(signal.SIGINT)
         if self.audio is not None:
             self.audio.put_nowait(None)          # the end of the phone's sound: the rest goes through
+        if self.backend == "superwhisper":
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._done.wait(), timeout=2.0)
+            await self.cancel()
+            text = await asyncio.to_thread(self._transcribe_superwhisper, bytes(self._pcm), max(timeout, 15.0))
+            if text:
+                self.finals = [text]
+                self._turn_ended(text)
+            return text
         # Return as soon as the final turn is in; don't wait for the connection to close. A hands-free turn
         # already has its final: wait briefly for the session to end cleanly instead, since sessions the
         # service never sees end count against its limit on concurrent sessions for a while.

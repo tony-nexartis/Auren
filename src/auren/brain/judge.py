@@ -155,7 +155,10 @@ class Judge:
             return ""
         try:
             proc = self._take()
-            verdict = _verdict(proc, said, action, deadline, image) if proc is not None else ""
+            if proc is not None:
+                verdict = _verdict(proc, said, action, deadline, image)
+            else:
+                verdict = _acp_verdict(said, action, deadline, image)
         finally:
             self._lock.release()
         log.info("judge: %s in %.1fs for %r", f"allow ({verdict})" if verdict else "ask", time.monotonic() - start,
@@ -180,6 +183,26 @@ def _end(proc: subprocess.Popen) -> None:
     proc.wait()
 
 
+def _parse_verdict_text(text: str, screen: bool) -> str:
+    found = re.search(r"\{.*\}", text, re.S)
+    try:
+        answer = json.loads(found.group(0)) if found else None
+    except json.JSONDecodeError:
+        answer = None
+    if not isinstance(answer, dict):
+        log.info("judge: unreadable answer %r", text[:200])
+        return ""
+    log.info("judge read: %s", json.dumps(answer, ensure_ascii=False))
+    return _allowed(answer, screen=screen)
+
+
+def _acp_verdict(said: list[tuple[str, str]], action: str, deadline: float, image: bytes | None = None) -> str:
+    from .acp import acp_judge_verdict
+
+    text = acp_judge_verdict(RULES, message(said, action), deadline, image=image)
+    return _parse_verdict_text(text, screen=image is not None) if text else ""
+
+
 def _verdict(proc: subprocess.Popen, said: list[tuple[str, str]], action: str, deadline: float,
              image: bytes | None = None) -> str:
     timer = threading.Timer(max(0.0, deadline - time.monotonic()), _end, (proc,))
@@ -200,17 +223,7 @@ def _verdict(proc: subprocess.Popen, said: list[tuple[str, str]], action: str, d
             if ev.get("type") == "result":
                 if ev.get("is_error"):
                     return ""
-                text = str(ev.get("result") or "")
-                found = re.search(r"\{.*\}", text, re.S)
-                try:
-                    answer = json.loads(found.group(0)) if found else None
-                except json.JSONDecodeError:
-                    answer = None
-                if not isinstance(answer, dict):
-                    log.info("judge: unreadable answer %r", text[:200])
-                    return ""
-                log.info("judge read: %s", json.dumps(answer, ensure_ascii=False))
-                return _allowed(answer, screen=image is not None)
+                return _parse_verdict_text(str(ev.get("result") or ""), screen=image is not None)
         return ""
     except (OSError, ValueError):
         return ""

@@ -251,7 +251,8 @@ def main() -> None:
     else:
         brain = Brain(runtime, session, mode=s["brain"], effort=a.effort or s["effort"],
                       claude_model=a.model or s["brain.claude_model"], codex_model=s["brain.codex_model"],
-                      codex_effort=s["brain.codex_effort"], think=not a.no_think)
+                      codex_effort=s["brain.codex_effort"],
+                      omarchy_model=a.model or s["brain.omarchy_model"], think=not a.no_think)
     try:
         if a.cmd == "ask":
             runtime.new_turn(session, said=" ".join(a.text))

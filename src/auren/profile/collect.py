@@ -27,7 +27,7 @@ from pathlib import Path
 
 HOME = Path.home()
 # Where people keep projects, when config.toml's projects.folders doesn't say.
-PROJECT_FOLDERS = ["~/Projects", "~/projects", "~/Code", "~/code", "~/src", "~/dev", "~/Developer", "~/work",
+PROJECT_FOLDERS = ["~/Projects", "~/projects", "~/Code", "~/code", "~/src", "~/dev", "~/Developer", "~/Work", "~/work",
                    "~/repos", "~/git", "~/Documents/GitHub"]
 
 DESKTOP_DIRS = [  # later entries win, so user launchers override system ones
@@ -93,15 +93,24 @@ def defaults() -> dict:
             return None
 
     agent_file = HOME / ".config/omarchy/defaults/agent"
+    dictation_file = HOME / ".config/omarchy/defaults/dictation"
     editor_file = HOME / ".local/state/omarchy/defaults/editor"
     terminal = None
     if shutil.which("xdg-terminal-exec"):
         terminal = run(["xdg-terminal-exec", "--print-id"]).strip().removesuffix(".desktop")
+    theme = None
+    if shutil.which("omarchy"):
+        try:
+            theme = run(["omarchy", "theme", "current"]).strip() or None
+        except Exception:  # noqa: BLE001
+            theme = None
     return {
         "browser": run(["xdg-settings", "get", "default-web-browser"]).strip().removesuffix(".desktop"),
         "terminal": terminal,
         "editor": editor_file.read_text().strip() if editor_file.exists() else "nvim",
         "coding_agent": agent_file.read_text().strip() if agent_file.exists() else None,
+        "dictation": dictation_file.read_text().strip() if dictation_file.exists() else None,
+        "theme": theme,
         "file_manager": mime("inode/directory"),
         "pdf": mime("application/pdf"),
         "image": mime("image/png"),

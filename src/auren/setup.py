@@ -497,24 +497,31 @@ def ask(a: argparse.Namespace, ui: Ui) -> Plan:
                     "  extension's page there, where you click Add.")
             plan.browser = "yes" if ui.confirm(f"Set up the browser tools in {kind.name}?", True) else "no"
 
-    # The AssemblyAI key: asked only when Auren has none (environment, secrets.env or the keyring).
-    if asking and not config.secret("ASSEMBLYAI_API_KEY"):
+    # Speech to text: skipped when Omarchy's Superwhisper is ready or an AssemblyAI key is already set.
+    from .ears import resolve_ears_backend
+    if asking and not config.secret("ASSEMBLYAI_API_KEY") and resolve_ears_backend() != "superwhisper":
         ui.step("Speech to text")
-        ui.note("  Auren hears you through AssemblyAI. Paste your API key (assemblyai.com, Dashboard → API Keys),\n"
+        ui.note("  Auren hears you through AssemblyAI (or Superwhisper if installed). Paste your AssemblyAI key,\n"
                 f"  or leave it empty and add it to {config.SECRETS} later.")
         plan.assemblyai_key = ui.secret("AssemblyAI API key", "paste the key, or press Enter to skip").strip()
 
-    # The brain: asked only when both are installed and it's the first setup.
+    # The brain: prefer Omarchy's default agent when an ACP agent (agy/opencode) is configured.
+    from .brain.acp import ACP_HARNESSES, omarchy_default_agent
     claude, codex = brains()
+    omarchy_agent = omarchy_default_agent()
+    has_acp = omarchy_agent in ACP_HARNESSES and bool(shutil.which(omarchy_agent))
     if a.brain:
         plan.brain = a.brain
     elif not done() and not updating():
-        if codex and not claude:
+        if has_acp:
+            plan.brain = "omarchy"
+        elif codex and not claude:
             plan.brain = "codex"
         elif claude and codex and asking:
             plan.brain = ui.choose("Brain: who answers?", [
                 ("auto", "Claude Code, and Codex when Claude hits its usage limit"),
-                ("claude", "Claude Code only"), ("codex", "Codex only")], "auto")
+                ("claude", "Claude Code only"), ("codex", "Codex only"),
+                ("omarchy", f"Omarchy default agent ({omarchy_agent or 'auto'})")], "auto")
     return plan
 
 
@@ -908,7 +915,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--no-keys", dest="keys", action="store_const", const="print")
     p.add_argument("--browser", dest="browser", action="store_const", const="yes", default="ask")
     p.add_argument("--no-browser", dest="browser", action="store_const", const="no")
-    p.add_argument("--brain", choices=("auto", "claude", "codex"))
+    p.add_argument("--brain", choices=("auto", "omarchy", "claude", "codex"))
     p.add_argument("--yes", action="store_true", help="ask nothing")
     p.add_argument("--remove", action="store_true")
     p.add_argument("--purge", action="store_true")
