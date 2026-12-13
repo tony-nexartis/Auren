@@ -235,16 +235,16 @@ def _shared(svc: str | None, mac: bool = False) -> list[Check]:
     # --- brain -------------------------------------------------------------------------------------
     g = "Brain"
     from .brain.acp import ACP_HARNESSES, omarchy_default_agent
-    default_agent = omarchy_default_agent()
+    default_agent = "" if mac else omarchy_default_agent()
     acp_ok = False
-    if default_agent in ACP_HARNESSES:
+    if not mac and default_agent in ACP_HARNESSES:
         acp_chk = _command(g, default_agent, "Omarchy default agent (ACP)", svc, required=False,
                            fix=f"omarchy install ai cli {default_agent}")
         out.append(acp_chk)
         acp_ok = acp_chk.status == OK
     elif any(shutil.which(h) for h in ACP_HARNESSES):
         h = next(h for h in ACP_HARNESSES if shutil.which(h))
-        acp_chk = _command(g, h, "Omarchy ACP agent", svc, required=False)
+        acp_chk = _command(g, h, "ACP agent" if mac else "Omarchy ACP agent", svc, required=False)
         out.append(acp_chk)
         acp_ok = acp_chk.status == OK
     claude = _command(g, "claude", "Claude Code", svc, required=False,

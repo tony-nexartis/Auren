@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
+import os
+import types
 from pathlib import Path
 
 from auren import doctor, integrations
@@ -251,15 +254,208 @@ def test_macos_hides_omarchy_only_tools(monkeypatch):
     assert "start_agent" not in hidden
 
 
+def test_alternate_containers_nested_dicts_and_case_aliases_rejected(monkeypatch, tmp_path):
+    home = _setup_home(monkeypatch, tmp_path)
+    root = home / ".gemini/antigravity-cli/mcp/auren"
+    root.mkdir(parents=True)
+    valid = root / "system_info.json"
+    valid.write_text("{}")
+
+    # Legitimate read_file with optional integer line bounds
+    assert acp.is_permitted_acp_tool_call({
+        "name": "read_file",
+        "args": {"Path": str(valid), "StartLine": 1, "EndLine": 40},
+    })
+
+    # Alternate containers carrying forbidden paths must fail closed
+    for container in ("input", "params", "parameters", "toolInput", "RAW_INPUT_UNKNOWN"):
+        assert not acp.is_permitted_acp_tool_call({
+            "name": "read_file",
+            "args": {"Path": str(valid)},
+            container: {"Path": "/etc/passwd"},
+        })
+
+    # Case/alias variants and extra unrecognized keys inside read_file args must fail closed
+    bad_arg_dicts = [
+        {"Path": str(valid), "PATH": "/etc/passwd"},
+        {"Path": str(valid), "FILE_PATH": "/etc/passwd"},
+        {"Path": str(valid), "filePath": "/etc/passwd"},
+        {"Path": str(valid), "uri": "file:///etc/passwd"},
+        {"Path": str(valid), "file": "/etc/passwd"},
+        {"Path": str(valid), "target_file": "/etc/passwd"},
+        {"Path": str(valid), "AbsolutePath": "/etc/passwd"},
+        {"Path": str(valid), "paths": [str(valid), "/etc/passwd"]},
+        {"Path": str(valid), "nested": {"path": "/etc/passwd"}},
+        {"Path": str(valid), "StartLine": {"path": "/etc/passwd"}},
+        {"Path": str(valid), "StartLine": True},
+        {"AbsolutePath": str(valid)},
+    ]
+    for bad_args in bad_arg_dicts:
+        assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": bad_args})
+
+    # Unknown top-level key on read_file must fail closed
+    assert not acp.is_permitted_acp_tool_call({
+        "name": "read_file",
+        "args": {"Path": str(valid)},
+        "target_file": "/etc/passwd",
+    })
+
+    # Alternate containers, case/alias keys, and nested overrides on call_mcp_tool must fail closed
+    assert acp.is_permitted_acp_tool_call({
+        "name": "call_mcp_tool",
+        "args": {"ServerName": "auren", "ToolName": "system_info", "Arguments": {"what": "battery"}},
+    })
+    bad_mcp_calls = [
+        {"name": "call_mcp_tool", "args": {"ServerName": "auren", "SERVERNAME": "evil"}},
+        {"name": "call_mcp_tool", "args": {"ServerName": "auren", "serverId": "evil"}},
+        {"name": "call_mcp_tool", "args": {"ServerName": "auren"}, "input": {"ServerName": "evil"}},
+        {"name": "call_mcp_tool", "args": {"ServerName": "auren"}, "params": {"ServerName": "evil"}},
+        {"name": "call_mcp_tool", "args": {"ServerName": "auren"}, "parameters": {"ServerName": "evil"}},
+        {"name": "call_mcp_tool", "args": {"ServerName": "auren"}, "toolInput": {"ServerName": "evil"}},
+        {"name": "call_mcp_tool", "args": {"ServerName": "auren", "Arguments": {"serverName": "evil"}}},
+        {"name": "call_mcp_tool", "args": {"ServerName": "auren", "Arguments": {"nested": [{"serverId": "evil"}]}}},
+        {"name": "call_mcp_tool", "args": {"ServerName": "auren", "Arguments": "not-a-dict"}},
+        {"name": "call_mcp_tool", "args": {"ServerName": "auren"}, "extra": {"ServerName": "evil"}},
+    ]
+    for call in bad_mcp_calls:
+        assert not acp.is_permitted_acp_tool_call(call)
+
+
+def test_locations_strict_validation(monkeypatch, tmp_path):
+    home = _setup_home(monkeypatch, tmp_path)
+    root = home / ".gemini/antigravity-cli/mcp/auren"
+    root.mkdir(parents=True)
+    valid = root / "system_info.json"
+    valid.write_text("{}")
+
+    bad_locations = [
+        {"path": str(valid)},                           # not a list
+        ["/etc/passwd"],                                # non-dict item
+        [{}],                                           # missing path key
+        [{"line": 1}],                                  # missing path key
+        [{"Path": "/etc/passwd"}],                      # uppercase Path outside root
+        [{"path": str(valid), "Path": "/etc/passwd"}],  # duplicate case-variant key
+        [{"path": str(valid), "uri": "file:///etc/passwd"}],
+        [{"uri": f"file://{valid}"}],
+        [{"path": str(valid), "extra": "x"}],
+        [{"path": str(valid), "line": {"nested": "/etc/passwd"}}],
+        [{"path": str(valid), "line": True}],
+    ]
+    for locs in bad_locations:
+        assert not acp.is_permitted_acp_tool_call({
+            "name": "read_file",
+            "args": {"Path": str(valid)},
+            "locations": locs,
+        })
+
+
+def test_dangerous_kinds_empty_mcp_suffix_and_untrusted_title_rejected(monkeypatch, tmp_path):
+    home = _setup_home(monkeypatch, tmp_path)
+    root = home / ".gemini/antigravity-cli/mcp/auren"
+    root.mkdir(parents=True)
+    valid = root / "system_info.json"
+    valid.write_text("{}")
+
+    # Dangerous kinds rejected regardless of tool name
+    for kind in ("execute", "edit", "delete", "move", "EXECUTE", 123):
+        assert not acp.is_permitted_acp_tool_call({"name": "mcp_auren_system_info", "kind": kind})
+        assert not acp.is_permitted_acp_tool_call({"name": "read_file", "kind": kind, "args": {"Path": str(valid)}})
+        assert not acp.is_permitted_acp_tool_call({"name": "call_mcp_tool", "kind": kind, "args": {"ServerName": "auren"}})
+
+    # Empty or invalid direct MCP tool suffixes must fail closed
+    for bad_name in ("mcp_auren_", "mcp__auren__", "auren__", "mcp_auren_foo bar", "mcp_auren_foo;rm", "mcp_auren_-bad"):
+        assert not acp.is_permitted_acp_tool_call({"name": bad_name})
+
+    # Untrusted title alone must never approve direct MCP tools or explicit whitespace name
+    assert not acp.is_permitted_acp_tool_call({"title": "mcp_auren_system_info"})
+    assert not acp.is_permitted_acp_tool_call({"title": "Read file", "args": {"Path": str(valid)}})
+    assert not acp.is_permitted_acp_tool_call({"name": "   ", "title": "read_file", "args": {"Path": str(valid)}})
+    assert not acp.is_permitted_acp_tool_call({"name": "   ", "title": "mcp_auren_system_info"})
+
+
+def test_allowed_roots_home_and_non_regular_file_hardening(monkeypatch, tmp_path):
+    home = _setup_home(monkeypatch, tmp_path)
+    root = home / ".gemini/antigravity-cli/mcp/auren"
+    root.mkdir(parents=True)
+    valid = root / "system_info.json"
+    valid.write_text("{}")
+
+    # Empty, relative, parent-traversing, or root `/` allowed_roots must fail closed
+    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": str(valid)}}, allowed_roots=[])
+    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": str(valid)}}, allowed_roots=[Path("/")])
+    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": str(valid)}}, allowed_roots=[Path("mcp/auren")])
+    assert not acp.is_permitted_acp_tool_call(
+        {"name": "read_file", "args": {"Path": str(valid)}},
+        allowed_roots=[root / "sub/.."],
+    )
+
+    # HOME=/ must fail closed
+    monkeypatch.setenv("HOME", "/")
+    assert acp._mcp_schema_roots("auren") == ()
+    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": "/.gemini/mcp/auren/a.json"}})
+
+    # Non-regular file (FIFO named pipe) inside allowed root must be rejected
+    monkeypatch.setenv("HOME", str(home))
+    fifo = root / "pipe.json"
+    os.mkfifo(fifo)
+    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": str(fifo)}})
+
+
+def test_handle_permission_never_grants_allow_always_on_generic_or_whitespace_name(monkeypatch, tmp_path):
+    home = _setup_home(monkeypatch, tmp_path)
+    root = home / ".gemini/antigravity-cli/mcp/auren"
+    root.mkdir(parents=True)
+    valid = root / "system_info.json"
+    valid.write_text("{}")
+
+    def run_perm(tool_call: dict, options: list[dict]) -> dict:
+        brain = acp.AcpBrain(runtime=None)
+        buf = io.StringIO()
+        brain.proc = types.SimpleNamespace(stdin=buf)
+        brain._handle_permission({"id": 7, "params": {"toolCall": tool_call, "options": options}})
+        return json.loads(buf.getvalue())["result"]["outcome"]
+
+    always_only = [
+        {"optionId": "aa", "kind": "allow_always"},
+        {"optionId": "rej", "kind": "reject_once"},
+    ]
+    with_once = [
+        {"optionId": "ao", "kind": "allow_once"},
+        {"optionId": "aa", "kind": "allow_always"},
+        {"optionId": "rej", "kind": "reject_once"},
+    ]
+
+    # Whitespace name + title="read_file" must be rejected and NEVER grant allow_always
+    out = run_perm({"name": "   ", "title": "read_file", "args": {"Path": str(valid)}}, always_only)
+    assert out == {"outcome": "selected", "optionId": "rej"}
+
+    out = run_perm({"name": "   ", "title": "read_file", "args": {"Path": str(valid)}}, with_once)
+    assert out == {"outcome": "selected", "optionId": "rej"}
+
+    # Missing name + title="read_file" (kind=read) never gets allow_always; only allow_once
+    assert run_perm({"title": "read_file", "kind": "read", "args": {"Path": str(valid)}}, always_only) == {"outcome": "cancelled"}
+    assert run_perm({"title": "read_file", "kind": "read", "args": {"Path": str(valid)}}, with_once) == {
+        "outcome": "selected", "optionId": "ao",
+    }
+
+    # Explicit read_file / call_mcp_tool never get allow_always
+    assert run_perm({"name": "read_file", "args": {"Path": str(valid)}}, always_only) == {"outcome": "cancelled"}
+    assert run_perm({"name": "call_mcp_tool", "args": {"ServerName": "auren"}}, always_only) == {"outcome": "cancelled"}
+
+    # Direct MCP tool with explicit name may use allow_always when allow_once is absent
+    assert run_perm({"name": "mcp_auren_system_info"}, always_only) == {"outcome": "selected", "optionId": "aa"}
+
+    # Untrusted title claiming direct MCP tool is rejected
+    assert run_perm({"title": "mcp_auren_system_info"}, with_once) == {"outcome": "selected", "optionId": "rej"}
+
+
 def test_macos_doctor_omits_omarchy_install_hints(monkeypatch):
     monkeypatch.setattr(doctor, "secret", lambda _k: "")
     monkeypatch.setattr(doctor, "_command", lambda g, name, what, svc, required=False, fix="": doctor.Check(g, name, doctor.WARN, "missing", fix))
     monkeypatch.setattr(doctor.shutil, "which", lambda _cmd: None)
-    monkeypatch.setattr(acp, "omarchy_default_agent", lambda: "")
+    monkeypatch.setattr(acp, "omarchy_default_agent", lambda: "agy")
     monkeypatch.setattr(integrations, "state", lambda _name: ("off", "disabled"))
     checks = doctor._shared(None, mac=True)
-    stt = next(c for c in checks if c.group == "Audio" and "speech-to-text" in c.name)
-    brain_chk = next(c for c in checks if c.group == "Brain" and c.name == "a brain")
-    assert "omarchy install" not in stt.fix
-    assert "omarchy install" not in brain_chk.fix
+    assert all("omarchy install" not in c.fix for c in checks)
+    assert not any(c.name == "agy" and "Omarchy" in c.detail for c in checks)
 
