@@ -22,7 +22,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from ..config import CONFIG_DIR, brain_dir
+from ..config import brain_dir
 from ..profile import Profile
 from . import prompt
 
@@ -39,11 +39,19 @@ _DENIED_TOOLS = frozenset({
     "write_file", "edit_file", "delete_file", "patch_file",
     "run_workflow", "invoke_subagent", "swarm",
 })
+_SERVER_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+_PATH_ARG_KEYS = ("Path", "path", "file_path", "filePath", "uri")
+_SERVER_ARG_KEYS = ("ServerName", "serverName", "server_name", "server")
+
+
+def _xdg_dir(var: str, default: Path) -> Path:
+    value = os.environ.get(var, "")
+    return Path(value) if value.startswith("/") else default
 
 
 def omarchy_default_agent() -> str:
     """The default coding agent configured in Omarchy (~/.config/omarchy/defaults/agent), or ''."""
-    path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "omarchy/defaults/agent"
+    path = _xdg_dir("XDG_CONFIG_HOME", Path.home() / ".config") / "omarchy/defaults/agent"
     try:
         return path.read_text(errors="replace").strip().splitlines()[0].strip().lower()
     except (OSError, IndexError):
@@ -52,60 +60,168 @@ def omarchy_default_agent() -> str:
 
 def resolve_acp_harness(preferred: str = "") -> str:
     """Pick an installed ACP harness: preferred, Omarchy's default agent, or first installed ACP harness."""
-    candidates = [preferred.strip().lower(), omarchy_default_agent(), *ACP_HARNESSES]
+    pref = preferred.strip().lower()
+    candidates = [pref, omarchy_default_agent(), *ACP_HARNESSES]
     for name in candidates:
         if name in ACP_HARNESSES and shutil.which(name):
             return name
-    return preferred.strip().lower() or "agy"
+    return pref if pref in ACP_HARNESSES else "agy"
+
+
+def _all_arg_dicts(tool_call: dict) -> tuple[list[dict], bool]:
+    """Collect all argument dicts across ACP fields; flag malformed non-dict payloads."""
+    dicts: list[dict] = []
+    malformed = False
+    for key in ("arguments", "args", "rawInput"):
+        if key not in tool_call or tool_call[key] is None:
+            continue
+        val = tool_call[key]
+        if isinstance(val, dict):
+            if val:
+                dicts.append(val)
+        elif isinstance(val, str):
+            text = val.strip()
+            if not text:
+                continue
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                malformed = True
+                continue
+            if isinstance(parsed, dict):
+                if parsed:
+                    dicts.append(parsed)
+            else:
+                malformed = True
+        else:
+            malformed = True
+    return dicts, malformed
 
 
 def _extract_tool_args(tool_call: dict) -> dict:
-    for key in ("arguments", "args", "rawInput"):
-        val = tool_call.get(key)
-        if isinstance(val, dict) and val:
-            return val
-    return {}
+    dicts, _ = _all_arg_dicts(tool_call)
+    return dicts[0] if dicts else {}
 
 
-def is_permitted_acp_tool_call(tool_call: dict, server: str = "auren") -> bool:
+def _mcp_schema_roots(server: str) -> tuple[Path, ...]:
+    """Known per-user directories where ACP harnesses store MCP tool schemas for `server`."""
+    srv = server.strip().lower()
+    if not _SERVER_NAME_RE.fullmatch(srv):
+        return ()
+    home = Path.home()
+    xdg_config = _xdg_dir("XDG_CONFIG_HOME", home / ".config")
+    xdg_data = _xdg_dir("XDG_DATA_HOME", home / ".local/share")
+    xdg_cache = _xdg_dir("XDG_CACHE_HOME", home / ".cache")
+    return (
+        home / ".gemini/antigravity-cli/mcp" / srv,
+        home / ".gemini/antigravity/mcp" / srv,
+        home / ".gemini/mcp" / srv,
+        xdg_config / "opencode/mcp" / srv,
+        xdg_data / "opencode/mcp" / srv,
+        xdg_cache / "opencode/mcp" / srv,
+    )
+
+
+def _is_schema_filename(path: Path) -> bool:
+    name = path.name.lower()
+    return (name.endswith(".json") and name != ".json") or name == "instructions.md"
+
+
+def _is_allowed_mcp_schema_path(raw_path: object, allowed_roots: tuple[Path, ...]) -> bool:
+    """Strictly contain `raw_path` within one of `allowed_roots` (JSON or instructions.md only)."""
+    if not isinstance(raw_path, str) or not allowed_roots:
+        return False
+    if not raw_path or "\x00" in raw_path or "\n" in raw_path or "\r" in raw_path or "\\" in raw_path:
+        return False
+    if raw_path != raw_path.strip() or raw_path.endswith("/"):
+        return False
+    p = Path(raw_path)
+    if not p.is_absolute() or ".." in p.parts:
+        return False
+    if not _is_schema_filename(p):
+        return False
+    try:
+        resolved = p.resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    if not _is_schema_filename(resolved):
+        return False
+    if resolved.exists() and resolved.is_dir():
+        return False
+    for root in allowed_roots:
+        try:
+            root_resolved = root.resolve(strict=False)
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if resolved != root_resolved and resolved.is_relative_to(root_resolved):
+            return True
+    return False
+
+
+def is_permitted_acp_tool_call(
+    tool_call: dict,
+    server: str = "auren",
+    allowed_roots: tuple[Path, ...] | list[Path] | None = None,
+) -> bool:
     """Strict allowlist for ACP `session/request_permission`: allow ONLY Auren's MCP server tools.
 
     Built-in shell/file tools are unconditionally rejected even if their arguments mention `auren`.
     """
+    if not isinstance(tool_call, dict):
+        return False
     name = str(tool_call.get("name") or "").strip().lower()
     title = str(tool_call.get("title") or "").strip().lower()
     effective = name or title
     srv = server.strip().lower()
 
-    if not effective or effective in _DENIED_TOOLS:
+    if not effective or effective in _DENIED_TOOLS or not _SERVER_NAME_RE.fullmatch(srv):
         return False
 
     # 1. Direct MCP tool names for `auren` (agy uses `mcp_<server>_<tool>`, Claude/OpenCode use `mcp__<server>__*`).
-    if srv and (
+    if (
         effective.startswith(f"mcp_{srv}_")
         or effective.startswith(f"mcp__{srv}__")
         or effective.startswith(f"{srv}__")
     ):
         return True
 
-    args = _extract_tool_args(tool_call)
+    arg_dicts, malformed = _all_arg_dicts(tool_call)
 
     # 2. Generic `call_mcp_tool` wrapper strictly scoped to `server`.
     if effective == "call_mcp_tool":
-        target_srv = str(args.get("ServerName") or args.get("serverName") or "").strip().lower()
-        return bool(srv) and target_srv == srv
+        if malformed:
+            return False
+        targets: list[str] = []
+        for d in arg_dicts:
+            for k in _SERVER_ARG_KEYS:
+                if k in d and d[k] is not None:
+                    if not isinstance(d[k], str):
+                        return False
+                    targets.append(d[k].strip().lower())
+        return bool(targets) and all(t == srv for t in targets)
 
-    # 3. Read-only schema lookup under `/mcp/<server>/` (no `..`, JSON or instructions.md only).
+    # 3. Read-only schema lookup strictly contained under an allowed MCP schema root (JSON or instructions.md only).
     if effective == "read_file":
-        raw_path = str(args.get("Path") or args.get("path") or tool_call.get("path") or "").strip()
-        if not raw_path or ".." in raw_path:
+        if malformed:
             return False
-        low = raw_path.lower()
-        if not (low.endswith(".json") or low.endswith("/instructions.md")):
+        roots = tuple(allowed_roots) if allowed_roots is not None else _mcp_schema_roots(srv)
+        if not roots:
             return False
-        p = Path(raw_path)
-        check = str(p.resolve()).lower() if p.exists() else low
-        return bool(srv) and f"/mcp/{srv}/" in check
+        paths: list[object] = []
+        for d in arg_dicts:
+            for k in _PATH_ARG_KEYS:
+                if k in d and d[k] is not None:
+                    paths.append(d[k])
+        if "path" in tool_call and tool_call["path"] is not None:
+            paths.append(tool_call["path"])
+        locations = tool_call.get("locations")
+        if isinstance(locations, list):
+            for loc in locations:
+                if isinstance(loc, dict) and "path" in loc and loc["path"] is not None:
+                    paths.append(loc["path"])
+        elif locations is not None:
+            return False
+        return bool(paths) and all(_is_allowed_mcp_schema_path(p, roots) for p in paths)
 
     return False
 
@@ -305,12 +421,12 @@ class AcpBrain:
                 proc.wait(timeout=2)
 
     def _handle_permission(self, msg: dict) -> None:
-        params = msg.get("params") or {}
-        tool_call = params.get("toolCall") or {}
-        options = params.get("options") or []
-        allow_once = next((o.get("optionId") for o in options if o.get("kind") == "allow_once"), None)
-        allow_always = next((o.get("optionId") for o in options if o.get("kind") == "allow_always"), None)
-        reject = next((o.get("optionId") for o in options if o.get("kind") in ("reject_once", "reject_always")), None)
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+        tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        options = params.get("options") if isinstance(params.get("options"), list) else []
+        allow_once = next((o.get("optionId") for o in options if isinstance(o, dict) and o.get("kind") == "allow_once"), None)
+        allow_always = next((o.get("optionId") for o in options if isinstance(o, dict) and o.get("kind") == "allow_always"), None)
+        reject = next((o.get("optionId") for o in options if isinstance(o, dict) and o.get("kind") in ("reject_once", "reject_always")), None)
 
         name = str(tool_call.get("name") or tool_call.get("title") or "").strip().lower()
         is_generic = name in ("read_file", "call_mcp_tool")

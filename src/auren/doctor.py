@@ -218,8 +218,10 @@ def _shared(svc: str | None, mac: bool = False) -> list[Check]:
     elif has_key:
         out.append(Check(g, "speech-to-text key", OK, "AssemblyAI"))
     else:
-        out.append(Check(g, "speech-to-text key", FAIL, "no Superwhisper or AssemblyAI key",
-                         f"install Superwhisper (omarchy install dictation superwhisper) or add ASSEMBLYAI_API_KEY=… to {CONFIG_DIR / 'secrets.env'}"))
+        stt_fix = (f"add ASSEMBLYAI_API_KEY=… to {CONFIG_DIR / 'secrets.env'}" if mac
+                   else f"install Superwhisper (omarchy install dictation superwhisper) or add ASSEMBLYAI_API_KEY=… to {CONFIG_DIR / 'secrets.env'}")
+        out.append(Check(g, "speech-to-text key", FAIL, "no AssemblyAI key" if mac else "no Superwhisper or AssemblyAI key",
+                         stt_fix))
     try:
         from .voice import VOICES, missing
         lost = missing()
@@ -256,8 +258,9 @@ def _shared(svc: str | None, mac: bool = False) -> list[Check]:
         if codex.status == OK:
             out.append(codex)
     if not acp_ok and claude.status != OK and codex.status != OK:
+        brain_fix = "install Claude Code, Codex, or an ACP agent CLI" if mac else "install one with: omarchy install ai cli agy"
         out.append(Check(g, "a brain", FAIL, "no supported agent CLI (agy, opencode, claude, or codex) can run",
-                         "install one with: omarchy install ai cli agy"))
+                         brain_fix))
 
     # --- optional integrations ------------------------------------------------------------------------
     from . import integrations

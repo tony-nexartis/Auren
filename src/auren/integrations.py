@@ -114,11 +114,15 @@ def _can_set_up(name: str) -> bool:
     return True
 
 
+OMARCHY_ONLY_TOOLS = frozenset({"omarchy_theme", "omarchy_power", "omarchy_ui", "omarchy_defaults"})
+
+
 def hidden_tools() -> set[str]:
     """Tools of integrations that are off or missing: the brain isn't offered them."""
     hidden = {t for n, i in INTEGRATIONS.items() if not offered(n) for t in i.tools}
     if sys.platform == "darwin":
         hidden.discard("start_agent")       # without herdr it opens the agent in a terminal window
+        hidden.update(OMARCHY_ONLY_TOOLS)
     return hidden
 
 

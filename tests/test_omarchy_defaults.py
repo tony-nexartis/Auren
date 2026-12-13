@@ -5,20 +5,25 @@ from auren import ears, phone_server, safety
 from auren.brain import acp
 
 
-def test_acp_permission_allowlist_and_denylist():
+def test_acp_permission_allowlist_and_denylist(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    schema = tmp_path / ".gemini/antigravity-cli/mcp/auren/system_info.json"
+    schema.parent.mkdir(parents=True)
+    schema.write_text("{}")
+
     # Allowed Auren MCP tools
     assert acp.is_permitted_acp_tool_call({"name": "mcp_auren_system_info"})
     assert acp.is_permitted_acp_tool_call({"name": "mcp__auren__open_app"})
     assert acp.is_permitted_acp_tool_call({"name": "auren__set_volume"})
     assert acp.is_permitted_acp_tool_call({"name": "call_mcp_tool", "args": {"ServerName": "auren", "ToolName": "system_info"}})
-    assert acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": "/home/u/.gemini/mcp/auren/system_info.json"}})
+    assert acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": str(schema)}})
 
     # Denied built-in & foreign tools
     for bad in ("run_command", "bash", "shell", "write_file", "edit_file", "delete_file", "swarm", ""):
         assert not acp.is_permitted_acp_tool_call({"name": bad, "args": {"ServerName": "auren"}})
     assert not acp.is_permitted_acp_tool_call({"name": "call_mcp_tool", "args": {"ServerName": "other"}})
-    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": "/home/u/.ssh/id_ed25519"}})
-    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": "/home/u/.gemini/mcp/auren/../../etc/passwd.json"}})
+    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": str(tmp_path / ".ssh/id_ed25519")}})
+    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": str(tmp_path / ".gemini/mcp/auren/../../etc/passwd.json")}})
 
 
 def test_brain_omarchy_mode_follows_omarchy_default_agent(monkeypatch):
@@ -74,6 +79,7 @@ def test_hardened_safety_gates_secrets_auren_paths_and_shared_tags():
 
 def test_omarchy_theme_tool(monkeypatch):
     import pytest
+
     from auren.hands import desktop
 
     calls = []
@@ -83,7 +89,7 @@ def test_omarchy_theme_tool(monkeypatch):
         if cmd[:3] == ["omarchy", "theme", "current"]:
             return "Tokyo Night\n"
         if cmd[:4] == ["omarchy", "theme", "bg", "current"]:
-            return "/home/tony/.config/omarchy/current/background/tokyo.jpg\n"
+            return "/home/u/.config/omarchy/current/background/tokyo.jpg\n"
         if cmd[:3] == ["omarchy", "theme", "list"]:
             return "Tokyo Night\nCatppuccin Latte\nEverforest\n"
         return ""
@@ -103,6 +109,7 @@ def test_omarchy_theme_tool(monkeypatch):
 
 def test_omarchy_power_and_ui_and_defaults_tools(monkeypatch, tmp_path):
     import pytest
+
     from auren.hands import desktop
 
     calls = []

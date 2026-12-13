@@ -32,7 +32,7 @@ from collections.abc import Iterator
 from ..config import brain_dir
 from ..profile import Profile
 from . import prompt
-from .acp import ACP_HARNESSES, DEFAULT_AGY_MODEL, AcpBrain, omarchy_default_agent, resolve_acp_harness
+from .acp import ACP_HARNESSES, DEFAULT_AGY_MODEL, AcpBrain, omarchy_default_agent
 
 log = logging.getLogger("auren")
 MAX_CONTEXT = 80_000            # tokens; then start a fresh conversation (under Haiku 5.5's 100k cheap-input tier)
