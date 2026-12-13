@@ -4,7 +4,7 @@ Code: `src/auren/safety.py`, applied in the tool runtime `src/auren/tools.py` (i
 
 ## What counts as risky
 
-Reading anything, opening apps, URLs and files, moving and focusing windows, switching workspaces, screenshots, volume, brightness, media, notifications, reminders, toggles, prompting an agent, starting an agent or a job in Auren's own herdr workspace, closing Auren's own herdr tabs and safe shell commands **never ask**. The rest is risky, and each risky action has a *kind*:
+Reading anything, opening apps, URLs and non-private/non-`.desktop` files, moving and focusing windows, switching workspaces, screenshots (outside Auren's own folders), volume, brightness, media, notifications, reminders, toggles, prompting an agent, starting an agent or a job in Auren's own herdr workspace, closing Auren's own herdr tabs and safe shell commands **never ask**. `open_path` resolves symlinks fail-closed and refuses Auren's own config/state/data files, `.desktop` launchers, and executable files; `screenshot(save_to=...)` likewise refuses Auren's own folders. The rest is risky, and each risky action has a *kind*:
 
 | Kind | What |
 |---|---|
@@ -16,7 +16,7 @@ Reading anything, opening apps, URLs and files, moving and focusing windows, swi
 | `secrets` | commands that touch `.env`, API keys, passwords, tokens, `~/.ssh`, `secret-tool` |
 | `money` | clicks and drags whose label is buy, pay, purchase, check out, place order, transfer, book now |
 | `wipe` | `dd`, `mkfs`, `fdisk` and other disk tools, `shred`, writing to `/dev/sd…`; a recursive `rm` or a `find … -delete` of `/` or a folder right under it (`/usr`, `/etc`), or of a home or anything right in it (`~`, `~/.ssh`, `~/.config`, `/home/<user>/Projects`). Relative paths count where they lead: the command is read word by word, following `cd`, from where it runs (`run_command`'s `folder`, `~` unless given), so `rm -rf .config` in `~`, `cd / && rm -rf usr` and `rm -rf ..` in `~/Projects` are wipes. A `find` with a name or path filter only wipes over `/` or a whole home (not `-name '*'`, and not with `-o`). `find -exec rm`, `mv` of such a place and `rsync --delete` into one count too, and so do `if … then`, `bash -c '…'`, `eval` and `xargs`. When the reader can't tell where a recursive delete lands (a variable, `$(…)`, `cd "$dir"`, `xargs rm -rf`), it's a wipe: it asks. A `cd` that may not hold (in `( … )`, a pipeline, or followed by `;`) counts both ways. Quoted names are names: `rm -rf "build*"` is one folder, not a glob. Changing anything from inside Auren's own config folder is `auren`. Piping a download into a shell or an interpreter, or `eval` of one; `gh repo delete`. A command too long to check (over 10,000 characters) asks too |
-| `auren` | Auren's own controls: `auren-ctl` except `status`, `auren config/update`, its sockets, anything in `~/.config/auren` |
+| `auren` | Auren's own controls: `auren-ctl` except `status`, `auren config/update/setup/phone`, its sockets, anything in `~/.config/auren`, `~/.local/state/auren`, or `~/.local/share/auren` (including shell redirection targets, file operands, and symlink targets that resolve there) |
 
 The command check (`assess_command`) errs on the side of asking. `>>` and `2>/dev/null` don't count as overwriting. It is a filter, not a sandbox: a brain with a shell can in principle reach Auren's socket some way the patterns don't name (the daemon's yes/no/safety commands are the reason `auren-ctl` is in the floor), so treat the levels as protection against mistakes and page text, not against a determined brain.
 

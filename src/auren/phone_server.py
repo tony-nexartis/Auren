@@ -28,8 +28,8 @@ import contextlib
 import json
 import logging
 import mimetypes
-import re
 import os
+import re
 import socket
 import subprocess
 import sys
