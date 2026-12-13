@@ -547,6 +547,10 @@ def open_url(url: str, app_mode: bool = False, browser: str = "") -> str:
 @tool()
 def open_path(path: str) -> str:
     """Open a file or folder with its default app (PDF viewer, image viewer, file manager...)."""
+    try:
+        safety.confine_open_path(path, require_exists=False)
+    except ValueError as e:
+        return f"error: {e}"
     return _run(desktop.open_path, path)
 
 
@@ -554,6 +558,10 @@ def open_path(path: str) -> str:
 def screenshot(target: str = "window", save_to: str = "~/Pictures") -> str:
     """Take a screenshot: target window (focused window), screen (focused monitor) or region (user drags).
     Returns the file path."""
+    try:
+        safety.confine_save_dir(save_to)
+    except ValueError as e:
+        return f"error: {e}"
     return _run(desktop.screenshot, target, save_to)
 
 

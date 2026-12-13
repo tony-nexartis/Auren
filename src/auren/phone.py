@@ -37,7 +37,7 @@ import sys
 import time
 from pathlib import Path
 
-from .config import CONFIG_DIR, RUNTIME_DIR, STATE_DIR
+from .config import CONFIG_DIR, DATA_HOME, RUNTIME_DIR, STATE_DIR
 
 log = logging.getLogger("auren.phone")
 
@@ -241,10 +241,44 @@ def file_of(it: dict) -> Path | None:
     return path if path and path.is_file() else None
 
 
+def _has_symlink_loop(path: Path) -> bool:
+    cur = Path(path.anchor) if path.is_absolute() else Path.cwd()
+    for part in path.parts[1:] if path.is_absolute() else path.parts:
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        if stat.S_ISLNK(st.st_mode):
+            try:
+                cur.resolve(strict=True)
+            except FileNotFoundError:
+                return False
+            except (OSError, RuntimeError):
+                return True
+    return False
+
+
 def private(path: str | Path) -> bool:
-    """Auren's own files (its config and secrets, the phones' tokens, this server's TLS key): never sent."""
-    p = Path(path).resolve()
-    return any(p.is_relative_to(Path(d).resolve()) for d in (CONFIG_DIR, STATE_DIR, PHONE_DIR))
+    """Auren's own files (its config, state, data dirs, the phones' tokens, this server's TLS key): never sent."""
+    from . import config
+    try:
+        raw = Path(path).expanduser()
+        if "\x00" in str(raw) or _has_symlink_loop(raw):
+            return True
+        p = raw.resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        return True
+    roots: list[Path] = []
+    for d in (CONFIG_DIR, STATE_DIR, DATA_HOME, PHONE_DIR,
+              config.CONFIG_DIR, config.STATE_DIR, config.DATA_HOME):
+        try:
+            roots.append(Path(d).resolve(strict=False))
+        except (OSError, RuntimeError, ValueError):
+            return True
+    return any(p.is_relative_to(r) for r in roots)
 
 
 def add(kind: str, title: str = "", content: str = "", path: str = "", secret_ok: bool = False) -> dict:

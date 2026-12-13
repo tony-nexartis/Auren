@@ -36,10 +36,12 @@ import os
 import re
 import secrets
 import shlex
+import stat
 import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 TOKEN_TTL = 300   # seconds a confirmation stays valid
@@ -272,9 +274,84 @@ def _is_place(path: str) -> bool:
 def _is_auren(path: str) -> bool:
     """Auren's own config, state, or data folder (its approval level, secrets, keys, updater config) or anything in it."""
     from .config import CONFIG_DIR, DATA_HOME, STATE_DIR
-    real = os.path.realpath(path)
-    roots = {str(d) for d in (CONFIG_DIR, STATE_DIR, DATA_HOME)} | {os.path.realpath(d) for d in (CONFIG_DIR, STATE_DIR, DATA_HOME)}
+    try:
+        real = os.path.realpath(path)
+        roots = {str(d) for d in (CONFIG_DIR, STATE_DIR, DATA_HOME)} | {os.path.realpath(d) for d in (CONFIG_DIR, STATE_DIR, DATA_HOME)}
+    except (OSError, ValueError):
+        return True
     return any(real == d or real.startswith(d + "/") for d in roots)
+
+
+def _check_symlink_chain(raw: Path, *, allow_missing_leaf: bool) -> None:
+    cur = Path(raw.anchor) if raw.is_absolute() else Path.cwd()
+    for part in raw.parts[1:] if raw.is_absolute() else raw.parts:
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            if not allow_missing_leaf:
+                raise ValueError(f"{raw} does not exist") from None
+            return
+        except OSError as e:
+            raise ValueError(f"{raw} cannot be checked: {e}") from None
+        if stat.S_ISLNK(st.st_mode):
+            try:
+                cur.resolve(strict=True)
+            except FileNotFoundError:
+                if not allow_missing_leaf:
+                    raise ValueError(f"{raw} does not exist") from None
+                raise ValueError(f"{raw} contains a dangling symlink") from None
+            except (OSError, RuntimeError) as e:
+                raise ValueError(f"{raw} cannot be resolved: {e}") from None
+
+
+def confine_open_path(path: str, *, require_exists: bool = True) -> Path:
+    """Validate `open_path` target: resolve symlinks fail-closed and refuse Auren private/.desktop/executable targets."""
+    from . import phone
+    if not isinstance(path, str) or not path.strip() or "\x00" in path:
+        raise ValueError("invalid path")
+    raw = Path(path).expanduser()
+    _check_symlink_chain(raw, allow_missing_leaf=not require_exists)
+    try:
+        resolved = raw.resolve(strict=require_exists)
+    except FileNotFoundError:
+        raise ValueError(f"{raw} does not exist") from None
+    except (OSError, RuntimeError, ValueError) as e:
+        raise ValueError(f"{raw} cannot be opened: {e}") from None
+
+    for candidate in (raw, resolved):
+        if phone.private(candidate) or _is_auren(str(candidate)):
+            raise ValueError(f"refusing to open private Auren path: {raw}")
+        if candidate.suffix.lower() == ".desktop":
+            raise ValueError(f"refusing to open desktop entry: {raw}")
+    if resolved.exists():
+        try:
+            st = os.lstat(resolved)
+        except OSError as e:
+            raise ValueError(f"{raw} cannot be opened: {e}") from None
+        if stat.S_ISREG(st.st_mode) and bool(st.st_mode & 0o111):
+            raise ValueError(f"refusing to open executable file: {raw}")
+    return resolved
+
+
+def confine_save_dir(save_to: str) -> Path:
+    """Validate `screenshot(save_to=...)` folder: resolve symlinks fail-closed and refuse Auren private folders."""
+    from . import phone
+    if not isinstance(save_to, str) or not save_to.strip() or "\x00" in save_to:
+        raise ValueError("invalid save folder")
+    raw = Path(save_to).expanduser()
+    _check_symlink_chain(raw, allow_missing_leaf=True)
+    try:
+        resolved = raw.resolve(strict=False)
+    except (OSError, RuntimeError, ValueError) as e:
+        raise ValueError(f"invalid save folder {raw}: {e}") from None
+
+    for candidate in (raw, resolved):
+        if phone.private(candidate) or _is_auren(str(candidate)):
+            raise ValueError(f"refusing to save into private Auren folder: {raw}")
+    if resolved.exists() and not resolved.is_dir():
+        raise ValueError(f"{resolved} is not a folder")
+    return resolved
 
 
 def _read(command: str, cwd: str | None) -> dict[str, str] | None:
@@ -318,16 +395,55 @@ def _walk(command: str, here: set[str | None], found: dict[str, str], depth: int
     return here
 
 
+_REDIR_OUT = frozenset({">", ">>", ">|", "<>", "&>", "&>>"})
+_REDIR_ALL = _REDIR_OUT | frozenset({"<", "<<", "<<<", "<&", ">&"})
+
+
+def _where_from(arg: str, folders: set[str | None]) -> set[str | None]:
+    """Where a path leads, from each folder the command may run in (LOST: no telling)."""
+    path = _expand(arg)
+    if "$" in path or "`" in path:
+        return {LOST}
+    if path.startswith("/"):
+        return {path}
+    return {LOST if c == LOST else os.path.normpath(os.path.join(c, path)) if c else None for c in folders}
+
+
+def _targets_auren(arg: str, folders: set[str | None]) -> bool:
+    candidates = [arg]
+    if "=" in arg:
+        candidates.append(arg.partition("=")[2])
+    if arg.startswith(("-C", "-D", "-t", "-o", "-O", "-f", "-T")) and len(arg) > 2:
+        candidates.append(arg[2:])
+    for cand in candidates:
+        if not cand or cand == "-":
+            continue
+        for p in _where_from(cand, folders):
+            if not p or p == LOST:
+                continue
+            clean = p.translate(_UNLITERAL)
+            try:
+                real = os.path.realpath(clean)
+            except (OSError, ValueError):
+                return True
+            parent = os.path.dirname(clean)
+            if _is_auren(clean) or _is_auren(real) or (parent and _is_auren(parent)):
+                return True
+    return False
+
+
 def _segment(words: list[str], here: set[str | None], found: dict[str, str], depth: int) -> set[str | None] | None:
     """One simple command: what it finds goes into `found`; returns where it leaves the shell (None: a
     command inside it, `bash -c '…'`, can't be read)."""
-    args, i = [], 0
-    while i < len(words):                     # drop redirections (`> file`, `2>/dev/null`)
+    args, redirs, i = [], [], 0
+    while i < len(words):                     # drop redirections (`> file`, `2>/dev/null`, `>| file`, `&> file`)
         w = words[i]
-        if w and set(w) <= set("<>"):
+        if w in _REDIR_ALL:
+            if w in _REDIR_OUT and i + 1 < len(words):
+                redirs.append(words[i + 1])
             i += 2
             continue
-        if w.isdigit() and i + 1 < len(words) and words[i + 1] and set(words[i + 1]) <= set("<>"):
+        if w.isdigit() and i + 1 < len(words) and words[i + 1] in _REDIR_ALL:
             i += 1
             continue
         args.append(w)
@@ -376,6 +492,10 @@ def _segment(words: list[str], here: set[str | None], found: dict[str, str], dep
                 return here
             i += 1
         args = args[i + before:]
+    for r in redirs:
+        if _targets_auren(r, at | here):
+            found.setdefault(AUREN, os.path.basename(args[0]) if args else r)
+            break
     if not args:
         if root := next((w for w in wrappers if w in _ROOT), None):
             found.setdefault(SYSTEM, root)
@@ -385,15 +505,12 @@ def _segment(words: list[str], here: set[str | None], found: dict[str, str], dep
         found.setdefault(SYSTEM, name)
     if (name not in _READ_ONLY or writes) and any(c and c != LOST and _is_auren(c) for c in at):
         found.setdefault(AUREN, name)
+    if name not in _READ_ONLY and any(_targets_auren(a, at) for a in rest):
+        found.setdefault(AUREN, name)
 
     def where(arg: str) -> set[str | None]:
         """Where a path leads, from each folder the command may run in (LOST: no telling)."""
-        path = _expand(arg)
-        if "$" in path or "`" in path:
-            return {LOST}
-        if path.startswith("/"):
-            return {path}
-        return {LOST if c == LOST else os.path.normpath(os.path.join(c, path)) if c else None for c in at}
+        return _where_from(arg, at)
 
     def lose(targets: list[str], spared: Callable[[str], bool] = lambda path: False) -> None:
         for t in targets:
