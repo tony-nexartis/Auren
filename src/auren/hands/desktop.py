@@ -24,7 +24,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .. import notice
+from .. import notice, safety
 from ..profile import Profile
 
 HOME = Path.home()
@@ -351,9 +351,10 @@ def open_url(url: str, app_mode: bool = False, browser: str = "") -> str:
 
 
 def open_path(path: str) -> str:
-    p = Path(path).expanduser()
-    if not p.exists():
-        raise DesktopError(f"{p} does not exist")
+    try:
+        p = safety.confine_open_path(path, require_exists=True)
+    except ValueError as e:
+        raise DesktopError(str(e)) from None
     hide_scratchpad()
     spawn(["xdg-open", str(p)])
     return f"opened {p}"
@@ -363,8 +364,12 @@ def open_path(path: str) -> str:
 
 def screenshot(target: str = "window", save_to: str = "~/Pictures") -> str:
     """target: window (the focused one), screen (focused monitor) or region (the user drags)."""
-    folder = Path(save_to).expanduser()
-    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        folder = safety.confine_save_dir(save_to)
+        folder.mkdir(parents=True, exist_ok=True)
+        folder = safety.confine_save_dir(str(folder))
+    except ValueError as e:
+        raise DesktopError(str(e)) from None
     path = folder / f"screenshot-{datetime.now():%Y-%m-%d_%H-%M-%S}.png"
     target = target.lower()
     notice.clear()                       # not Auren's own status in the picture
