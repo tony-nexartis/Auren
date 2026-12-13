@@ -68,6 +68,7 @@ while Auren thinks or works stops the answer as always; `cancel` stops it at any
 | Command | Does |
 |---|---|
 | `talk` / `talk-fresh` | Start listening; again to send (fresh: a new conversation). Within 2 s after a send by itself (of something heard) it does nothing and replies `already sent` |
+| `listen` / `listen-fresh` | Hands-free listening: start listening and send when you stop talking (again to send early; fresh: a new conversation). Shares the same `already sent` and busy/stop behavior as `talk` |
 | `start` / `stop` | Push to talk (press, release) |
 | `cancel` | Stop listening, the answer in progress (brain and tools) or speaking |
 | `ask <text>` | A typed request through the same pipeline |

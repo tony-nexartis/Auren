@@ -22,5 +22,10 @@
 - [System profile](system-profile.md): detected context and redaction.
 - [Changelog](../CHANGELOG.md): release notes.
 
+## Plans and design notes
+
+- [Phone app plan](phone-plan.md): Android remote design decisions, transport, safety, and scope.
+- [Arch package plan](plans/arch-package.md): packaging layout, per-user setup, and update flow.
+
 The [voice](decisions/0001-assistant-voice.md), [speech recognition](decisions/0002-speech-to-text.md),
 and [brain](decisions/0003-brain.md) decisions explain the selected providers and runtime tradeoffs.

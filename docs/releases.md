@@ -63,8 +63,8 @@ needed. Do not use the release updater to manage a feature branch.
 ## Publishing a release
 
 Releases are published after the release-preparation PR is reviewed, merged, and CI passes on the
-merged commit. The first release is **v0.1.0**, an early release for Omarchy users and contributors.
-It is a regular GitHub release so the release-only updater can discover it.
+merged commit. Each release is published as a regular GitHub release (`v<version>`, for example
+**v0.1.10**) so the release-only updater can discover it.
 
 1. Update the version in `pyproject.toml`, `omarchy-plugin/manifest.json`, `pkgver` in
    `packaging/arch/PKGBUILD` (reset `pkgrel` to 1) and the `url` in `packaging/homebrew/auren-macos.rb`,
@@ -75,13 +75,14 @@ It is a regular GitHub release so the release-only updater can discover it.
    automated test results in the PR.
 3. Merge the PR and confirm CI passes on the merged commit. From a clean checkout, fetch and check
    out that exact commit. Do not tag an unmerged branch or a working tree with edits.
-4. Create and push an annotated version tag, then publish a GitHub release with that tag. For the
-   first release, copy the v0.1.0 section of `CHANGELOG.md` into a temporary release-notes file:
+4. Create and push an annotated version tag (`v<version>`, for example `v0.1.10`), then publish a
+   GitHub release with that tag. Copy the `<version>` section of `CHANGELOG.md` into a temporary
+   release-notes file:
 
    ```bash
-   git tag -a v0.1.0 -m "Auren v0.1.0"
-   git push origin v0.1.0
-   gh release create v0.1.0 --verify-tag --title "Auren v0.1.0" --notes-file /tmp/auren-release-notes.md --latest
+   git tag -a v<version> -m "Auren v<version>"
+   git push origin v<version>
+   gh release create v<version> --verify-tag --title "Auren v<version>" --notes-file /tmp/auren-release-notes.md --latest
    ```
 
 5. The `aur` workflow publishes the release to the AUR: it sets the PKGBUILD's version and the
