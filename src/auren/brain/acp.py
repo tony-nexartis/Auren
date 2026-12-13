@@ -29,7 +29,7 @@ from . import prompt
 log = logging.getLogger("auren.acp")
 
 ACP_HARNESSES = ("agy", "opencode")
-DEFAULT_AGY_MODEL = "gemini-4-hydrogen-low"
+DEFAULT_AGY_MODEL = ""
 MAX_CONTEXT = 120_000
 INTERRUPT_GRACE = 5.0
 LIMIT_WORDS = ("usage limit", "rate limit", "limit reached", "out of usage", "quota", "resource_exhausted")

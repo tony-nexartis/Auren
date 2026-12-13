@@ -49,6 +49,24 @@ def test_brain_auto_falls_back_to_acp_when_no_claude_or_codex(monkeypatch):
     assert br.active_name == "agy"
 
 
+def test_omarchy_model_defaults_to_agent_default(tmp_path, monkeypatch):
+    import pytest
+
+    from auren import settings
+
+    monkeypatch.setattr(settings, "CONFIG_FILE", tmp_path / "config.toml")
+    monkeypatch.setattr(settings, "LEGACY", tmp_path / "settings.json")
+
+    assert acp.DEFAULT_AGY_MODEL == ""
+    assert acp.AcpBrain(None).model == ""
+    assert b.Brain(None).acp.model == ""
+    assert settings.load()["brain.omarchy_model"] == ""
+    assert settings.set_value("brain.omarchy_model", "custom-model") == "custom-model"
+    assert settings.set_value("brain.omarchy_model", "") == ""
+    with pytest.raises(ValueError):
+        settings.set_value("brain.omarchy_model", "bad; rm -rf")
+
+
 def test_ears_backend_resolution(monkeypatch):
     monkeypatch.setattr(ears, "secret", lambda _k: "")
     monkeypatch.setattr(ears, "omarchy_default_dictation", lambda: "superwhisper")

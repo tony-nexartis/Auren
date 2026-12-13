@@ -101,6 +101,11 @@ def _model(v: Any) -> str:
     return str(v)
 
 
+def _optional_model(v: Any) -> str:
+    s = str(v).strip()
+    return _model(s) if s else ""
+
+
 def _folders(v: Any) -> list[str]:
     items = [v] if isinstance(v, str) else v
     if not isinstance(items, list) or not all(isinstance(x, str) and x.strip() for x in items):
@@ -149,8 +154,8 @@ KEYS = [
         "Speech-to-text backend: auto (AssemblyAI if key is set, else Omarchy's Superwhisper), omarchy, superwhisper or assemblyai"),
     Key("brain.mode", "brain", "auto", _choice(*MODES),
         "Who answers: omarchy (Omarchy's default agent, e.g. agy via ACP), auto (Claude Code, Codex on limit, or Omarchy ACP), claude or codex"),
-    Key("brain.omarchy_model", "brain.omarchy_model", "gemini-4-hydrogen-low", _model,
-        "Model for Omarchy's ACP agent (e.g. gemini-4-hydrogen-low, gemini-4-carbon-low, gemini-4-neon-low)"),
+    Key("brain.omarchy_model", "brain.omarchy_model", "", _optional_model,
+        "Model for Omarchy's ACP agent (empty uses the agent's configured default)"),
     Key("brain.effort", "effort", "low", _choice(*EFFORTS), "Claude / Omarchy ACP effort: low, medium, high, xhigh or max"),
     Key("brain.claude_model", "brain.claude_model", "haiku", _model,
         "Claude Code's --model: haiku, sonnet, opus, or a full model id"),
