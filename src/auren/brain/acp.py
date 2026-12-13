@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -56,11 +57,27 @@ _CALL_MCP_ARGS_KEYS = frozenset({"arguments", "args", "input", "params", "parame
 _NESTED_SERVER_KEYS = frozenset({"servername", "server_name", "serverid", "server_id", "mcpserver", "mcp_server", "server"})
 
 
+def _has_symlink_component(path: Path) -> bool:
+    """True if any existing component of `path` is a symlink (or unreadable)."""
+    cur = Path(path.anchor) if path.is_absolute() else Path.cwd()
+    for part in path.parts[1:] if path.is_absolute() else path.parts:
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        if stat.S_ISLNK(st.st_mode):
+            return True
+    return False
+
+
 def _xdg_dir(var: str, default: Path) -> Path:
     value = os.environ.get(var, "")
-    if value.startswith("/"):
+    if value.startswith("/") and "\x00" not in value and "\n" not in value and "\r" not in value:
         p = Path(value)
-        if ".." not in p.parts and p != Path("/"):
+        if ".." not in p.parts and p != Path("/") and not _has_symlink_component(p):
             return p
     return default
 
@@ -214,6 +231,8 @@ def _is_allowed_mcp_schema_path(raw_path: object, allowed_roots: tuple[Path, ...
             continue
         if not root.is_absolute() or ".." in root.parts or root == Path("/"):
             continue
+        if _has_symlink_component(root):
+            continue
         try:
             root_resolved = root.resolve(strict=False)
         except (OSError, RuntimeError, ValueError):
@@ -296,14 +315,12 @@ def is_permitted_acp_tool_call(
     if not _SERVER_NAME_RE.fullmatch(srv):
         return False
 
-    # Reject dangerous ACP kinds unconditionally regardless of name/title.
+    # Validate `kind` type before checking tool category; non-MCP calls reject dangerous ACP kinds.
     if "kind" in tool_call and tool_call["kind"] is not None:
         raw_kind = tool_call["kind"]
         if not isinstance(raw_kind, str):
             return False
         kind = raw_kind.strip().lower()
-        if kind in _DANGEROUS_KINDS:
-            return False
     else:
         kind = ""
 
@@ -317,8 +334,12 @@ def is_permitted_acp_tool_call(
         return False
 
     # 1. Direct MCP tool names for `auren` (strict identifier syntax; requires explicit `name`, never `title` alone).
+    # Evaluated before `_DANGEROUS_KINDS` so legitimate `mcp_auren_run_command` (kind="execute") isn't broken.
     if from_name and _is_direct_mcp_tool_name(effective, srv):
         return True
+
+    if kind in _DANGEROUS_KINDS:
+        return False
 
     arg_dicts, malformed = _all_arg_dicts(tool_call)
     if malformed:
@@ -428,6 +449,30 @@ def _mcp_env_list(runtime, session: str) -> list[dict[str, str]]:
     ]
 
 
+def _kill_proc_group(proc: subprocess.Popen) -> None:
+    """Kill an ACP subprocess and its isolated process group without touching the caller's group."""
+    pid = getattr(proc, "pid", None)
+    if isinstance(pid, int) and pid > 0:
+        try:
+            if os.getpgid(pid) == pid and pid != os.getpgrp():
+                os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    if proc.poll() is None:
+        proc.kill()
+
+
+def _read_rpc_response(stdout, req_id: int) -> dict | None:
+    for line in stdout:
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(msg, dict) and msg.get("id") == req_id:
+            return msg
+    return None
+
+
 class AcpBrain:
     """Warm ACP brain driving Omarchy's default agent (`agy acp` / `opencode acp`) with Auren's MCP tools."""
 
@@ -493,6 +538,7 @@ class AcpBrain:
             self.proc = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, bufsize=1, cwd=workdir, env=dict(os.environ),
+                start_new_session=True,
             )
         except FileNotFoundError as e:
             raise BrainError(f"Omarchy agent '{cmd[0]}' isn't installed (no {cmd[0]} command)") from e
@@ -547,7 +593,7 @@ class AcpBrain:
             if self._asking and self._asks == ask:
                 self._interrupted = True
                 if proc and proc.poll() is None:
-                    proc.kill()
+                    _kill_proc_group(proc)
             return
         try:
             if not self._asking or self._asks != ask:
@@ -568,7 +614,7 @@ class AcpBrain:
                     "params": {"sessionId": self._session_id},
                 })
             except (OSError, ValueError):
-                proc.kill()
+                _kill_proc_group(proc)
         finally:
             self._lock.release()
 
@@ -577,7 +623,7 @@ class AcpBrain:
         try:
             if self._asking and self._asks == ask and proc.poll() is None:
                 log.warning("acp agent didn't stop within %ss: killing it", INTERRUPT_GRACE)
-                proc.kill()
+                _kill_proc_group(proc)
         finally:
             if got:
                 self._lock.release()
@@ -587,17 +633,19 @@ class AcpBrain:
         self.proc = None
         self._session_id = ""
         self._first_turn = True
-        if proc and proc.poll() is None:
-            try:
-                if proc.stdin:
-                    proc.stdin.close()
-            except OSError:
-                pass
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=2)
+        if proc:
+            if proc.poll() is None:
+                try:
+                    if proc.stdin:
+                        proc.stdin.close()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    _kill_proc_group(proc)
+                    proc.wait(timeout=2)
+            _kill_proc_group(proc)
 
     def _handle_permission(self, msg: dict) -> None:
         params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
@@ -610,7 +658,9 @@ class AcpBrain:
         effective, from_name = _effective_tool_name(tool_call)
         is_generic = effective in ("read_file", "call_mcp_tool") or not from_name
         allow_id = allow_once or (None if is_generic else allow_always)
-        permitted = is_permitted_acp_tool_call(tool_call, server="auren")
+        sid = params.get("sessionId")
+        sid_ok = bool(self._session_id) and isinstance(sid, str) and sid == self._session_id
+        permitted = sid_ok and is_permitted_acp_tool_call(tool_call, server="auren")
         chosen = allow_id if permitted else reject
         outcome = {"outcome": "selected", "optionId": chosen} if chosen else {"outcome": "cancelled"}
         if not permitted:
@@ -692,7 +742,12 @@ class AcpBrain:
                 continue
 
             if method == "session/update":
-                upd = (msg.get("params") or {}).get("update") or {}
+                params = msg.get("params")
+                if not isinstance(params, dict) or not self._session_id or params.get("sessionId") != self._session_id:
+                    continue
+                upd = params.get("update")
+                if not isinstance(upd, dict):
+                    continue
                 su = upd.get("sessionUpdate")
                 if su == "tool_call":
                     call_id = str(upd.get("toolCallId") or "")
@@ -763,15 +818,7 @@ def acp_judge_verdict(rules: str, payload_json: str, deadline: float, image: byt
     except OSError:
         return ""
 
-    def _kill() -> None:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-        if proc.poll() is None:
-            proc.kill()
-
-    timer = threading.Timer(max(0.0, deadline - time.monotonic()), _kill)
+    timer = threading.Timer(max(0.0, deadline - time.monotonic()), _kill_proc_group, (proc,))
     timer.daemon = True
     timer.start()
     try:
@@ -782,22 +829,17 @@ def acp_judge_verdict(rules: str, payload_json: str, deadline: float, image: byt
             proc.stdin.flush()
 
         send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {}}})
-        proc.stdout.readline()
+        init_msg = _read_rpc_response(proc.stdout, 1)
+        if not init_msg or init_msg.get("error") is not None:
+            return ""
         send({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(workdir), "mcpServers": []}})
-        sid = ""
-        for line in proc.stdout:
-            msg = json.loads(line)
-            if msg.get("id") == 2:
-                sid = str((msg.get("result") or {}).get("sessionId") or "")
-                break
+        sess_msg = _read_rpc_response(proc.stdout, 2)
+        sid = str(((sess_msg or {}).get("result") or {}).get("sessionId") or "")
         if not sid:
             return ""
         if model:
             send({"jsonrpc": "2.0", "id": 3, "method": "session/set_model", "params": {"sessionId": sid, "modelId": model}})
-            for line in proc.stdout:
-                msg = json.loads(line)
-                if msg.get("id") == 3:
-                    break
+            _read_rpc_response(proc.stdout, 3)
         blocks: list[dict] = [{"type": "text", "text": f"{rules}\n\nInput:\n{payload_json}"}]
         if image is not None:
             blocks.append({"type": "image", "mimeType": "image/jpeg", "data": base64.b64encode(image).decode()})
@@ -808,15 +850,20 @@ def acp_judge_verdict(rules: str, payload_json: str, deadline: float, image: byt
                 msg = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(msg, dict):
+                continue
             if msg.get("method") == "session/request_permission":
                 # Judge never runs tools.
                 send({"jsonrpc": "2.0", "id": msg.get("id"), "result": {"outcome": {"outcome": "cancelled"}}})
                 continue
             if msg.get("method") == "session/update":
-                upd = (msg.get("params") or {}).get("update") or {}
-                if upd.get("sessionUpdate") == "agent_message_chunk":
+                params = msg.get("params")
+                if not isinstance(params, dict) or params.get("sessionId") != sid:
+                    continue
+                upd = params.get("update")
+                if isinstance(upd, dict) and upd.get("sessionUpdate") == "agent_message_chunk":
                     c = upd.get("content") or {}
-                    if c.get("type") == "text" and c.get("text"):
+                    if isinstance(c, dict) and c.get("type") == "text" and c.get("text"):
                         chunks.append(str(c["text"]))
             elif msg.get("id") == 4:
                 return "".join(chunks).strip()
@@ -825,7 +872,7 @@ def acp_judge_verdict(rules: str, payload_json: str, deadline: float, image: byt
         return ""
     finally:
         timer.cancel()
-        _kill()
+        _kill_proc_group(proc)
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:

@@ -356,11 +356,21 @@ def test_dangerous_kinds_empty_mcp_suffix_and_untrusted_title_rejected(monkeypat
     valid = root / "system_info.json"
     valid.write_text("{}")
 
-    # Dangerous kinds rejected regardless of tool name
-    for kind in ("execute", "edit", "delete", "move", "EXECUTE", 123):
-        assert not acp.is_permitted_acp_tool_call({"name": "mcp_auren_system_info", "kind": kind})
+    # Direct MCP tools with explicit `name` allow valid string ACP kinds (e.g. `mcp_auren_run_command` with kind="execute"),
+    # while non-string kinds, untrusted titles, and non-MCP / generic tools with dangerous kinds remain rejected.
+    for kind in ("execute", "edit", "delete", "move", "EXECUTE"):
+        assert acp.is_permitted_acp_tool_call({"name": "mcp_auren_run_command", "kind": kind})
+        assert acp.is_permitted_acp_tool_call({"name": "mcp__auren__run_command", "kind": kind})
+        assert acp.is_permitted_acp_tool_call({"name": "auren__close_window", "kind": kind})
+        assert not acp.is_permitted_acp_tool_call({"name": "run_command", "kind": kind})
+        assert not acp.is_permitted_acp_tool_call({"name": "custom_tool", "kind": kind})
+        assert not acp.is_permitted_acp_tool_call({"title": "mcp_auren_run_command", "kind": kind})
         assert not acp.is_permitted_acp_tool_call({"name": "read_file", "kind": kind, "args": {"Path": str(valid)}})
         assert not acp.is_permitted_acp_tool_call({"name": "call_mcp_tool", "kind": kind, "args": {"ServerName": "auren"}})
+
+    assert not acp.is_permitted_acp_tool_call({"name": "mcp_auren_system_info", "kind": 123})
+    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "kind": 123, "args": {"Path": str(valid)}})
+    assert not acp.is_permitted_acp_tool_call({"name": "call_mcp_tool", "kind": 123, "args": {"ServerName": "auren"}})
 
     # Empty or invalid direct MCP tool suffixes must fail closed
     for bad_name in ("mcp_auren_", "mcp__auren__", "auren__", "mcp_auren_foo bar", "mcp_auren_foo;rm", "mcp_auren_-bad"):
@@ -408,11 +418,15 @@ def test_handle_permission_never_grants_allow_always_on_generic_or_whitespace_na
     valid = root / "system_info.json"
     valid.write_text("{}")
 
-    def run_perm(tool_call: dict, options: list[dict]) -> dict:
+    def run_perm(tool_call: dict, options: list[dict], session_id: str | None = "sess-1", active_sid: str = "sess-1") -> dict:
         brain = acp.AcpBrain(runtime=None)
+        brain._session_id = active_sid
         buf = io.StringIO()
         brain.proc = types.SimpleNamespace(stdin=buf)
-        brain._handle_permission({"id": 7, "params": {"toolCall": tool_call, "options": options}})
+        params: dict = {"toolCall": tool_call, "options": options}
+        if session_id is not None:
+            params["sessionId"] = session_id
+        brain._handle_permission({"id": 7, "params": params})
         return json.loads(buf.getvalue())["result"]["outcome"]
 
     always_only = [
@@ -447,6 +461,153 @@ def test_handle_permission_never_grants_allow_always_on_generic_or_whitespace_na
 
     # Untrusted title claiming direct MCP tool is rejected
     assert run_perm({"title": "mcp_auren_system_info"}, with_once) == {"outcome": "selected", "optionId": "rej"}
+
+    # Missing, empty, or mismatched sessionId must deny permission even for valid direct MCP tools
+    assert run_perm({"name": "mcp_auren_system_info"}, with_once, session_id=None) == {"outcome": "selected", "optionId": "rej"}
+    assert run_perm({"name": "mcp_auren_system_info"}, with_once, session_id="other-sess") == {"outcome": "selected", "optionId": "rej"}
+    assert run_perm({"name": "mcp_auren_system_info"}, with_once, session_id="", active_sid="") == {
+        "outcome": "selected", "optionId": "rej",
+    }
+
+
+def test_read_file_blocks_symlinked_root_components_and_xdg_symlinks(monkeypatch, tmp_path):
+    home = _setup_home(monkeypatch, tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.json").write_text('{"secret": 1}')
+
+    # Symlinked ~/.gemini/mcp/auren root must be rejected via lstat
+    gemini_parent = home / ".gemini/mcp"
+    gemini_parent.mkdir(parents=True)
+    (gemini_parent / "auren").symlink_to(outside)
+    assert not acp.is_permitted_acp_tool_call({"name": "read_file", "args": {"Path": str(gemini_parent / "auren/secret.json")}})
+
+    # Symlinked intermediate component (~/.gemini/antigravity-cli -> outside) must be rejected
+    (home / ".gemini/antigravity-cli").symlink_to(outside)
+    assert not acp.is_permitted_acp_tool_call({
+        "name": "read_file",
+        "args": {"Path": str(home / ".gemini/antigravity-cli/mcp/auren/secret.json")},
+    })
+
+    # Symlinked XDG_CONFIG_HOME must be rejected in _xdg_dir()
+    xdg_sym = tmp_path / "xdg_sym"
+    xdg_sym.symlink_to(outside)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_sym))
+    assert acp._xdg_dir("XDG_CONFIG_HOME", home / ".config") == home / ".config"
+
+    # Symlinked explicit allowed_roots must be rejected
+    assert not acp.is_permitted_acp_tool_call(
+        {"name": "read_file", "args": {"Path": str(outside / "secret.json")}},
+        allowed_roots=(xdg_sym,),
+    )
+
+
+def test_acp_session_update_filtering_process_group_cleanup_and_judge_init_loop(monkeypatch, tmp_path):
+    # 1. session/update ignores events whose sessionId does not match active self._session_id
+    brain = acp.AcpBrain(runtime=None)
+    brain._session_id = "sess-real"
+    brain._first_turn = False
+    stdout_lines = [
+        json.dumps({
+            "jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": "sess-other", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "spoofed "}}},
+        }) + "\n",
+        json.dumps({
+            "jsonrpc": "2.0", "method": "session/update",
+            "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "missing-sid "}}},
+        }) + "\n",
+        json.dumps({
+            "jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": "sess-real", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "real reply"}}},
+        }) + "\n",
+        json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"stopReason": "end_turn"}}) + "\n",
+    ]
+    brain.proc = types.SimpleNamespace(
+        stdin=io.StringIO(),
+        stdout=iter(stdout_lines),
+        poll=lambda: None,
+    )
+    events = list(brain._ask("hi"))
+    assert ("say", "real reply") in events
+    assert not any("spoofed" in str(ev) or "missing-sid" in str(ev) for ev in events)
+
+    # 2. AcpBrain.start() launches with start_new_session=True and stop() kills process group via os.killpg
+    popen_calls = []
+    killpg_calls = []
+
+    class FakeProc:
+        def __init__(self):
+            self.pid = 42424
+            self.stdin = io.StringIO()
+            self.stdout = iter([
+                json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}}) + "\n",
+                json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s-42"}}) + "\n",
+            ])
+            self.stderr = iter([])
+            self._alive = True
+
+        def poll(self):
+            return None if self._alive else 0
+
+        def wait(self, timeout=None):
+            self._alive = False
+            return 0
+
+        def kill(self):
+            self._alive = False
+
+    def fake_popen(*args, **kwargs):
+        popen_calls.append(kwargs)
+        return FakeProc()
+
+    monkeypatch.setattr(acp, "brain_dir", lambda: tmp_path)
+    monkeypatch.setattr(acp.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(acp.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(acp.os, "getpgrp", lambda: 11111)
+    monkeypatch.setattr(acp.os, "killpg", lambda pid, sig: killpg_calls.append((pid, sig)))
+
+    b2 = acp.AcpBrain(runtime=None, harness="agy", effort="")
+    b2.start()
+    assert popen_calls and popen_calls[0].get("start_new_session") is True
+    b2.stop()
+    assert killpg_calls and killpg_calls[0][0] == 42424
+
+    # 3. acp_judge_verdict loops readline() until id == 1 even if noise/notifications arrive before initialize reply
+    monkeypatch.setattr(acp, "resolve_acp_harness", lambda: "agy")
+    monkeypatch.setattr(acp.shutil, "which", lambda _cmd: "/usr/bin/agy")
+
+    class FakeJudgeProc:
+        def __init__(self):
+            self.pid = 52525
+            self.stdin = io.StringIO()
+            self.stdout = iter([
+                "non-json-banner\n",
+                json.dumps({"jsonrpc": "2.0", "method": "startup/notice", "params": {}}) + "\n",
+                json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1}}) + "\n",
+                json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "j-1"}}) + "\n",
+                json.dumps({
+                    "jsonrpc": "2.0", "method": "session/update",
+                    "params": {"sessionId": "wrong", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "BAD"}}},
+                }) + "\n",
+                json.dumps({
+                    "jsonrpc": "2.0", "method": "session/update",
+                    "params": {"sessionId": "j-1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": '{"allow": true}'}}},
+                }) + "\n",
+                json.dumps({"jsonrpc": "2.0", "id": 4, "result": {}}) + "\n",
+            ])
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(acp.subprocess, "Popen", lambda *a, **k: FakeJudgeProc())
+    verdict = acp.acp_judge_verdict("rules", "{}", acp.time.monotonic() + 5.0)
+    assert verdict == '{"allow": true}'
 
 
 def test_macos_doctor_omits_omarchy_install_hints(monkeypatch):
