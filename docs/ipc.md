@@ -34,9 +34,10 @@ Always present:
 | `detail` | Text for the state: the live transcript, what Auren is doing, the sentence being spoken, an error |
 | `since` | Unix time the state was written |
 | `pid` | The daemon's process id (UIs check `/proc/<pid>` to tell a crashed daemon from a running one) |
-| `brain` | Who answers right now: `claude` or `codex` |
-| `mode` | Brain mode: `auto`, `claude` or `codex` |
-| `effort` | Claude's effort |
+| `brain` | Who answers right now: `claude`, `codex`, `agy` or `opencode` |
+| `mode` | Brain mode: `auto`, `omarchy`, `claude` or `codex` |
+| `effort` | Claude's or Omarchy ACP's effort |
+| `omarchyModel` | Omarchy ACP agent's model (`brain.omarchy_model`), empty when using the agent's configured default |
 | `codexModel` | Codex's model (`brain.codex_model`), for the panel's labels |
 | `codexEffort` | Codex's effort (`brain.codex_effort`) |
 | `voice` | Spoken replies on |
@@ -78,8 +79,8 @@ while Auren thinks or works stops the answer as always; `cancel` stops it at any
 | `voice-name <name> [sample]` | Voice: `Everly`, `Juniper`, `Hugh` or `Trevor`, any case (says the sample when idle). The same setting as a phone's `voice.set` |
 | `tts speed X volume X pause X` / `tts reset` | Voice tuning |
 | `voice-load` | Speak now if the voice wasn't there at start (it keeps retrying the download until then): `auren voice-model` sends it after a download |
-| `brain auto\|claude\|codex` | Brain mode |
-| `effort low\|medium\|high\|xhigh\|max` | Claude's effort (fresh conversation) |
+| `brain auto\|omarchy\|claude\|codex` | Brain mode |
+| `effort low\|medium\|high\|xhigh\|max` | Claude's / Omarchy ACP's effort (fresh conversation) |
 | `codex-effort minimal\|low\|medium\|high\|xhigh` | Codex's effort (from its next answer) |
 | `safety ask\|task\|free\|never` | How much Auren asks before risky actions (saved in `config.toml`) |
 | `autosend on\|off\|toggle` / `autosend after N` | Send by itself when you stop talking, and after how many seconds (1 to 15; saved in `config.toml`) |
@@ -93,7 +94,7 @@ while Auren thinks or works stops the answer as always; `cancel` stops it at any
 
 | Path | Writer | Content |
 |---|---|---|
-| `~/.config/auren/config.toml` | user, `auren config`, daemon | Settings: `[voice]` (on, name, tuning), `[listen]` (auto-send), `[brain]` (mode, effort), `[safety]` (level), `[phone]` (enabled, port, lan). The daemon rewrites only the values it changes, keeping comments. Replaces `settings.json`, which is moved in once and kept as `settings.json.bak` |
+| `~/.config/auren/config.toml` | user, `auren config`, daemon | Settings: `[voice]` (on, name, tuning), `[listen]` (auto-send, backend), `[brain]` (mode, effort, omarchy_model, claude_model, codex_model, codex_effort), `[safety]` (level), `[phone]` (enabled, port, lan). The daemon rewrites only the values it changes, keeping comments. Replaces `settings.json`, which is moved in once and kept as `settings.json.bak` |
 | `~/.config/auren/mascot.json` | bar plugin, the Mac's Auren window and menu (read by the mascot) | Mascot preferences |
 | `~/.config/auren/secrets.env` | user | API keys (mode 600) |
 | `~/.config/auren/routines/*.md` | user | Saved workflows for the brain |

@@ -27,7 +27,7 @@ from pathlib import Path
 
 HOME = Path.home()
 # Where people keep projects, when config.toml's projects.folders doesn't say.
-PROJECT_FOLDERS = ["~/Projects", "~/projects", "~/Code", "~/code", "~/src", "~/dev", "~/Developer", "~/Work", "~/work",
+PROJECT_FOLDERS = ["~/Projects", "~/projects", "~/Code", "~/code", "~/src", "~/dev", "~/Developer", "~/work",
                    "~/repos", "~/git", "~/Documents/GitHub"]
 
 DESKTOP_DIRS = [  # later entries win, so user launchers override system ones

@@ -6,7 +6,7 @@
 #   ./install.sh --check    only report what's missing (auren doctor, once installed)
 #   --browser / --no-browser   set up the browser tools (Open Browser Use) or turn them off, without asking
 #   --keys=super / --keys=alt / --no-keys   add the talk keys to bindings.lua, or only print them, without asking
-#   --brain=auto|claude|codex  who answers; --yes  ask nothing
+#   --brain=auto|omarchy|claude|codex  who answers; --yes  ask nothing
 #
 # Most people install the Arch package instead (yay -S auren): this is for working on Auren from a
 # checkout. It installs the program, then runs `auren setup` for the per-user part (questions, talk

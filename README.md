@@ -39,9 +39,7 @@ Everything else is in the [changelog](CHANGELOG.md).
 
 ## Install
 
-Auren runs on [Omarchy](https://omarchy.org) and, as a preview, on Apple Silicon Macs. On both you
-need Claude Code or Codex, signed in, and an [AssemblyAI](https://www.assemblyai.com/) API key for
-speech to text.
+Auren runs on [Omarchy](https://omarchy.org) (`x86_64` and `aarch64`) and, as a preview, on Apple Silicon Macs. On Omarchy it works out of the box with your configured Omarchy default coding agent (`agy` or `opencode` via ACP, or `claude` / `codex`) and local [Superwhisper](https://superwhisper.com) dictation (no extra API keys needed), or with Claude Code, Codex, and an [AssemblyAI](https://www.assemblyai.com/) API key.
 
 **Omarchy** (AUR):
 
@@ -60,8 +58,9 @@ brew install kvm404/auren/auren-macos && auren setup
 
 The first `auren` sets it up for you. It asks which keys start Auren (it adds them to
 `~/.config/hypr/bindings.lua` after a backup), whether to set up the browser tools so Auren can work
-in your own logged-in browser, and for your AssemblyAI key. Then it adds the bar plugin, downloads
-the voice model, starts Auren and runs `auren doctor`. Run `auren setup` again any time.
+in your own logged-in browser, and—unless Omarchy's local Superwhisper dictation is ready—for your
+AssemblyAI key. Then it adds the bar plugin, downloads the voice model, starts Auren and runs
+`auren doctor`. Run `auren setup` again any time.
 
 Updates come with your system updates (`yay`), or from the bar panel.
 
@@ -91,6 +90,7 @@ Things to try:
 
 - "Open Obsidian on workspace 2."
 - "Play some lofi on Spotify."
+- "Switch my Omarchy theme to Catppuccin Latte, or set power profile to balanced."
 - "Draw how login works in Excalidraw."
 - "Find the cheapest flight to Goa next Friday." (with the browser tools)
 - "Ask Codex to fix the failing tests in my project."
@@ -135,8 +135,8 @@ protocol.
 
 | | |
 |---|---|
-| **Brain** | Your signed-in Claude Code on Claude Haiku, with Codex as backup. No extra API key. |
-| **Ears** (speech to text) | AssemblyAI, only while you're talking. |
+| **Brain** | Your Omarchy default ACP agent (`agy` / `opencode` via `brain.mode = omarchy`), or signed-in Claude Code on Haiku with Codex as backup (`auto`). |
+| **Ears** (speech to text) | Local Superwhisper on Omarchy (`listen.backend = auto\|omarchy\|superwhisper`) or AssemblyAI streaming, only while you're talking. |
 | **Voice** (text to speech) | Gradium's Phonon, running on your own CPU, in four voices. |
 | **Coding agents** | herdr (optional) |
 | **Browser** | Open Browser Use (optional) |
@@ -150,8 +150,7 @@ seconds.
 Auren asks before anything risky, and always asks before publishing, buying or changing the system, except at Full access (`never`), which asks about nothing.
 These checks catch mistakes, but they are not a sandbox.
 
-Your voice goes to AssemblyAI, and your request goes to Claude or Codex. The voice, your history and
-logs stay on your machine. Read [Safety](docs/safety.md) and [Privacy](docs/privacy.md) for the details.
+Your voice goes to Superwhisper locally on Omarchy (or to AssemblyAI when configured), and your request goes to your selected agent (`agy`/`opencode` over ACP, Claude, or Codex). The voice, your history and logs stay on your machine. Read [Safety](docs/safety.md) and [Privacy](docs/privacy.md) for the details.
 
 ## Contributing
 
