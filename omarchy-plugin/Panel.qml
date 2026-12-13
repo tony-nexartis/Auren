@@ -648,9 +648,12 @@ Panel {
                                    : root.mood === "listening" ? (root.autosend && !st.remind ? "Pause or press Super+A to send" : "Press Super+A again to send")
                                    : root.mood === "thinking" || root.mood === "working" ? "Super+A to stop"
                                    : "Super+A to talk · Shift+Super+A for a fresh start"
-  readonly property string brainText: (brainMode === "codex" ? (codexName ? "Codex (" + codexName + ")" : "Codex")
+  readonly property string brainText: (brainMode === "omarchy" ? ("Omarchy (" + (st.brain || "agy") + ")")
+                                       : brainMode === "codex" ? (codexName ? "Codex (" + codexName + ")" : "Codex")
                                        : brainMode === "claude" ? "Claude Haiku only"
-                                       : st.brain === "codex" ? "Codex for now (Claude's limit)" : "Claude Haiku")
+                                       : st.brain === "codex" ? "Codex for now (Claude's limit)"
+                                       : (st.brain && st.brain !== "claude") ? ("Omarchy (" + st.brain + ")")
+                                       : "Claude Haiku")
                                       + ", " + (codexAnswers ? codexEffort : effort) + " effort"
 
   // Claude Code's --effort for the brain (Haiku 5.5). Low is decision 0003's: higher is slower and uses
@@ -684,7 +687,8 @@ Panel {
                                      : safety === "never" ? "Full access. Nothing asks: everything just runs, even sending, publishing, root, buying and wiping."
                                      : "Asks before every risky action. One yes answers everything waiting."
   readonly property var brains: [
-    { value: "auto", label: "Auto", icon: "󰁨", tip: "Claude Haiku; Codex when Claude's limit is hit" },
+    { value: "omarchy", label: "Omarchy", icon: "󰣇", tip: "Your Omarchy default agent (agy / opencode / claude / codex)" },
+    { value: "auto", label: "Auto", icon: "󰁨", tip: "Claude Haiku; Codex on limit; Omarchy ACP fallback" },
     { value: "claude", label: "Claude", icon: "󰚩", tip: "Claude Haiku only" },
     { value: "codex", label: "Codex", icon: "󰘦", tip: (root.codexName ? root.codexName + " via Codex" : "Codex") + " (saves Claude's allowance)" }
   ]

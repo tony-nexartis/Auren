@@ -6,7 +6,7 @@
 #   ./install.sh --check    only report what's missing (auren doctor, once installed)
 #   --browser / --no-browser   set up the browser tools (Open Browser Use) or turn them off, without asking
 #   --keys=super / --keys=alt / --no-keys   add the talk keys to bindings.lua, or only print them, without asking
-#   --brain=auto|claude|codex  who answers; --yes  ask nothing
+#   --brain=auto|omarchy|claude|codex  who answers; --yes  ask nothing
 #
 # Most people install the Arch package instead (yay -S auren): this is for working on Auren from a
 # checkout. It installs the program, then runs `auren setup` for the per-user part (questions, talk
@@ -33,9 +33,9 @@ for arg in "$@"; do
   case "$arg" in
     --dev) mode=dev ;;
     --check) mode=check ;;
-    --browser|--no-browser|--keys=super|--keys=alt|--no-keys|--yes|--brain=auto|--brain=claude|--brain=codex)
+    --browser|--no-browser|--keys=super|--keys=alt|--no-keys|--yes|--brain=auto|--brain=omarchy|--brain=claude|--brain=codex)
       setup_args+=("$arg") ;;
-    *) echo "usage: $0 [--dev|--check] [--browser|--no-browser] [--keys=super|--keys=alt|--no-keys] [--brain=auto|claude|codex] [--yes]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--dev|--check] [--browser|--no-browser] [--keys=super|--keys=alt|--no-keys] [--brain=auto|omarchy|claude|codex] [--yes]" >&2; exit 2 ;;
   esac
 done
 

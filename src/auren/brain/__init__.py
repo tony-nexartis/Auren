@@ -32,6 +32,7 @@ from collections.abc import Iterator
 from ..config import brain_dir
 from ..profile import Profile
 from . import prompt
+from .acp import ACP_HARNESSES, DEFAULT_AGY_MODEL, AcpBrain, omarchy_default_agent
 
 log = logging.getLogger("auren")
 MAX_CONTEXT = 80_000            # tokens; then start a fresh conversation (under Haiku 5.5's 100k cheap-input tier)
@@ -351,26 +352,58 @@ class CodexBrain:
 
 class Brain:
     """Which brain answers, by mode:
-    - auto: Claude first; on a usage limit switch to Codex, and retry Claude after RETRY_AFTER seconds.
-      Codex alone when only Codex is installed.
+    - omarchy: follows ~/.config/omarchy/defaults/agent (agy/opencode over ACP, or claude/codex).
+    - auto: Claude first (Codex on limit); Codex if only Codex is installed; Omarchy ACP agent (agy/opencode)
+      if neither Claude nor Codex is installed.
     - claude: only Claude (a usage limit is reported, no switch).
     - codex: only Codex (saves the Claude allowance)."""
 
     RETRY_AFTER = 30 * 60
-    MODES = ("auto", "claude", "codex")
-    EFFORTS = ("low", "medium", "high", "xhigh", "max")      # Claude Code's --effort; low is decision 0003's
+    MODES = ("auto", "omarchy", "claude", "codex")
+    EFFORTS = ("low", "medium", "high", "xhigh", "max")      # Claude Code / ACP --effort; low is decision 0003's
     CODEX_EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
 
     def __init__(self, runtime, session: str = "daemon", mode: str = "auto", effort: str = "low",
                  claude_model: str = "haiku", codex_model: str = "gpt-6-luna", codex_effort: str = "low",
-                 think: bool = True):
+                 omarchy_model: str = DEFAULT_AGY_MODEL, think: bool = True):
         self.runtime, self.session = runtime, session
         self.primary = ClaudeBrain(runtime, session, model=claude_model, think=think,
                                    effort=effort if effort in self.EFFORTS else "low")
         self.backup = CodexBrain(runtime, session, model=codex_model,
                                  effort=codex_effort if codex_effort in self.CODEX_EFFORTS else "low")
+        self.acp = AcpBrain(runtime, session, harness="", model=omarchy_model or DEFAULT_AGY_MODEL,
+                            effort=effort if effort in self.EFFORTS else "low")
         self.limited_since: float | None = None
         self.mode = mode if mode in self.MODES else "auto"
+
+    def _omarchy_target(self) -> str:
+        """Resolve Omarchy's configured default agent to 'acp', 'claude', or 'codex'."""
+        default = omarchy_default_agent()
+        if default == "claude" and _installed("claude"):
+            return "claude"
+        if default == "codex" and _installed("codex"):
+            return "codex"
+        if default in ACP_HARNESSES and _installed(default):
+            self.acp.harness = default
+            return "acp"
+        for h in ACP_HARNESSES:
+            if _installed(h):
+                self.acp.harness = h
+                return "acp"
+        if _installed("claude"):
+            return "claude"
+        if _installed("codex"):
+            return "codex"
+        return "acp"
+
+    @property
+    def using_acp(self) -> bool:
+        if self.mode == "omarchy":
+            return self._omarchy_target() == "acp"
+        if self.mode == "auto":
+            return (not _installed("claude") and not _installed("codex")
+                    and any(_installed(h) for h in ACP_HARNESSES))
+        return False
 
     @property
     def only_codex(self) -> bool:
@@ -379,6 +412,8 @@ class Brain:
 
     @property
     def using_backup(self) -> bool:
+        if self.mode == "omarchy":
+            return self._omarchy_target() == "codex"
         if self.mode != "auto":
             return self.mode == "codex"
         if self.only_codex:
@@ -386,13 +421,31 @@ class Brain:
         return self.limited_since is not None and time.time() - self.limited_since < self.RETRY_AFTER
 
     @property
+    def active_name(self) -> str:
+        if self.using_acp:
+            return self.acp.active_harness
+        if self.using_backup:
+            return "codex"
+        return "claude"
+
+    @property
     def backup_until(self) -> float | None:
         """When Codex stops answering for Claude (auto mode after a usage limit), else None."""
-        if self.mode != "auto" or self.limited_since is None or self.only_codex or not self.using_backup:
+        if self.mode != "auto" or self.limited_since is None or self.only_codex or self.using_acp or not self.using_backup:
             return None
         return self.limited_since + self.RETRY_AFTER
 
     def ask(self, transcript: str) -> Iterator[tuple]:
+        if self.mode == "omarchy":
+            target = self._omarchy_target()
+            if target == "acp":
+                yield from self.acp.ask(transcript)
+                return
+            if target == "codex":
+                yield from self.backup.ask(transcript)
+                return
+            yield from self.primary.ask(transcript)
+            return
         if self.mode == "claude":
             try:
                 yield from self.primary.ask(transcript)
@@ -400,6 +453,9 @@ class Brain:
                 yield ("say", "Claude's usage limit is reached, and the brain is set to Claude only. "
                               "Switch it to auto or Codex in the bar menu.")
                 log.warning("usage limit in claude-only mode: %s", e)
+            return
+        if self.using_acp:
+            yield from self.acp.ask(transcript)
             return
         if not self.using_backup:
             try:
@@ -418,21 +474,29 @@ class Brain:
         yield from self.backup.ask(transcript)
 
     def warm(self) -> None:
-        """Match the Claude process to the mode: start it now if it will answer (so the first answer isn't
-        slow), stop it in codex mode (it would only hold memory). Call it between answers."""
-        if self.mode == "codex" or self.only_codex:
+        """Match the warm brain process to the active mode. Call between answers."""
+        if self.using_acp:
             self.primary.stop()
-        elif self.primary.proc is None or self.primary.proc.poll() is not None:
-            self.primary.start()
+            if self.acp.proc is None or self.acp.proc.poll() is not None:
+                self.acp.start()
+        elif self.mode == "codex" or self.only_codex or (self.mode == "omarchy" and self._omarchy_target() == "codex"):
+            self.primary.stop()
+            self.acp.stop()
+        else:
+            self.acp.stop()
+            if self.primary.proc is None or self.primary.proc.poll() is not None:
+                self.primary.start()
 
     def interrupt(self) -> None:
         """Stop the answer in progress (whichever brain is giving it)."""
         self.primary.interrupt()
         self.backup.interrupt()
+        self.acp.interrupt()
 
     def stop(self) -> None:
         self.primary.stop()
         self.backup.stop()
+        self.acp.stop()
 
     def set_claude(self, effort: str | None = None, model: str | None = None) -> None:
         """Claude's effort and model are fixed when its process starts: restart it, which starts a fresh
@@ -441,6 +505,17 @@ class Brain:
             raise ValueError(f"effort must be one of {', '.join(self.EFFORTS)}")
         self.primary.effort = effort or self.primary.effort
         self.primary.model = model or self.primary.model
+        if effort is not None:
+            self.acp.effort = effort
+        self.forget()
+
+    def set_omarchy(self, model: str | None = None, effort: str | None = None) -> None:
+        if effort is not None and effort not in self.EFFORTS:
+            raise ValueError(f"effort must be one of {', '.join(self.EFFORTS)}")
+        if model is not None:
+            self.acp.model = model
+        if effort is not None:
+            self.acp.effort = effort
         self.forget()
 
     def set_codex(self, model: str, effort: str) -> None:
@@ -450,8 +525,8 @@ class Brain:
         self.backup.model, self.backup.effort = model, effort
 
     def forget(self) -> None:
-        """Start a fresh conversation: a new Claude process (warmed up now unless the mode is codex)
-        and no Codex history."""
-        self.backup.history.clear()        # first: warm() raises if Claude can't start
+        """Start a fresh conversation: a new warm process and no Codex history."""
+        self.backup.history.clear()
         self.primary.stop()
+        self.acp.stop()
         self.warm()

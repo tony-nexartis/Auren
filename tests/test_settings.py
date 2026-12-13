@@ -165,7 +165,7 @@ def test_set_value_checks_and_converts(cfg):
     for retired in ("voice.pitch", "voice.steps"):
         with pytest.raises(ValueError, match="unknown"):
             settings.set_value(retired, "2")
-    with pytest.raises(ValueError, match="auto or claude or codex"):
+    with pytest.raises(ValueError, match="auto or omarchy or claude or codex"):
         settings.set_value("brain.mode", "gpt")
     with pytest.raises(ValueError, match="voice.name should be Everly, Juniper, Hugh or Trevor"):
         settings.set_value("voice.name", "F2")

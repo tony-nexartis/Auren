@@ -223,12 +223,33 @@ def _shared(svc: str | None, mac: bool = False) -> list[Check]:
 
     # --- brain -------------------------------------------------------------------------------------
     g = "Brain"
-    claude = _command(g, "claude", "Claude Code, the main brain", svc, required=False,
+    from .brain.acp import ACP_HARNESSES, omarchy_default_agent
+    default_agent = "" if mac else omarchy_default_agent()
+    acp_ok = False
+    if not mac and default_agent in ACP_HARNESSES:
+        acp_chk = _command(g, default_agent, "Omarchy default agent (ACP)", svc, required=False,
+                           fix=f"omarchy install ai cli {default_agent}")
+        out.append(acp_chk)
+        acp_ok = acp_chk.status == OK
+    elif any(shutil.which(h) for h in ACP_HARNESSES):
+        h = next(h for h in ACP_HARNESSES if shutil.which(h))
+        acp_chk = _command(g, h, "ACP agent" if mac else "Omarchy ACP agent", svc, required=False)
+        out.append(acp_chk)
+        acp_ok = acp_chk.status == OK
+    claude = _command(g, "claude", "Claude Code", svc, required=False,
                       fix="install Claude Code and log in (claude)")
-    codex = _command(g, "codex", "Codex, the backup brain", svc, required=False, fix="install Codex and log in (codex)")
-    out += [claude, codex]
-    if claude.status != OK and codex.status != OK:
-        out.append(Check(g, "a brain", FAIL, "neither Claude Code nor Codex can run", "install one of them"))
+    codex = _command(g, "codex", "Codex", svc, required=False, fix="install Codex and log in (codex)")
+    if not acp_ok:
+        out += [claude, codex]
+    else:
+        if claude.status == OK:
+            out.append(claude)
+        if codex.status == OK:
+            out.append(codex)
+    if not acp_ok and claude.status != OK and codex.status != OK:
+        brain_fix = "install Claude Code, Codex, or an ACP agent CLI" if mac else "install one with: omarchy install ai cli agy"
+        out.append(Check(g, "a brain", FAIL, "no supported agent CLI (agy, opencode, claude, or codex) can run",
+                         brain_fix))
 
     # --- optional integrations ------------------------------------------------------------------------
     from . import integrations

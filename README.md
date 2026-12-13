@@ -39,9 +39,7 @@ Everything else is in the [changelog](CHANGELOG.md).
 
 ## Install
 
-Auren runs on [Omarchy](https://omarchy.org) and, as a preview, on Apple Silicon Macs. On both you
-need Claude Code or Codex, signed in, and an [AssemblyAI](https://www.assemblyai.com/) API key for
-speech to text.
+Auren runs on [Omarchy](https://omarchy.org) and, as a preview, on Apple Silicon Macs. On Omarchy it works with your configured Omarchy default coding agent (`agy` or `opencode` via ACP, or `claude` / `codex`), and on both you need an [AssemblyAI](https://www.assemblyai.com/) API key for speech to text.
 
 **Omarchy** (AUR):
 
@@ -135,7 +133,7 @@ protocol.
 
 | | |
 |---|---|
-| **Brain** | Your signed-in Claude Code on Claude Haiku, with Codex as backup. No extra API key. |
+| **Brain** | Your Omarchy default ACP agent (`agy` / `opencode` via `brain.mode = omarchy`), or signed-in Claude Code on Haiku with Codex as backup (`auto`). |
 | **Ears** (speech to text) | AssemblyAI, only while you're talking. |
 | **Voice** (text to speech) | Gradium's Phonon, running on your own CPU, in four voices. |
 | **Coding agents** | herdr (optional) |
@@ -150,8 +148,7 @@ seconds.
 Auren asks before anything risky, and always asks before publishing, buying or changing the system, except at Full access (`never`), which asks about nothing.
 These checks catch mistakes, but they are not a sandbox.
 
-Your voice goes to AssemblyAI, and your request goes to Claude or Codex. The voice, your history and
-logs stay on your machine. Read [Safety](docs/safety.md) and [Privacy](docs/privacy.md) for the details.
+Your voice goes to AssemblyAI, and your request goes to your selected agent (`agy`/`opencode` over ACP, Claude, or Codex). The voice, your history and logs stay on your machine. Read [Safety](docs/safety.md) and [Privacy](docs/privacy.md) for the details.
 
 ## Contributing
 

@@ -40,7 +40,7 @@ from .voice import DEFAULT_VOICE, TUNING, VOICES
 
 log = logging.getLogger("auren.settings")
 
-MODES = ("auto", "claude", "codex")                       # Brain.MODES
+MODES = ("auto", "omarchy", "claude", "codex")            # Brain.MODES
 EFFORTS = ("low", "medium", "high", "xhigh", "max")       # Brain.EFFORTS
 CODEX_EFFORTS = ("minimal", "low", "medium", "high", "xhigh")   # Brain.CODEX_EFFORTS
 
@@ -100,6 +100,11 @@ def _model(v: Any) -> str:
     return str(v)
 
 
+def _optional_model(v: Any) -> str:
+    s = str(v).strip()
+    return _model(s) if s else ""
+
+
 def _folders(v: Any) -> list[str]:
     items = [v] if isinstance(v, str) else v
     if not isinstance(items, list) or not all(isinstance(x, str) and x.strip() for x in items):
@@ -144,8 +149,11 @@ KEYS = [
         "Send by itself when you stop talking (false: after 3 s of quiet it reminds you to press Super+A, after 12 s it sends)"),
     Key("listen.autosend_after", "autosendAfter", 5, _number(1, 15),
         "With autosend on: seconds without new words before it sends, 1 to 15"),
-    Key("brain.mode", "brain", "auto", _choice(*MODES), "Who answers: auto (Claude Code, Codex when Claude hits a limit), claude or codex"),
-    Key("brain.effort", "effort", "low", _choice(*EFFORTS), "Claude's effort: low, medium, high, xhigh or max"),
+    Key("brain.mode", "brain", "auto", _choice(*MODES),
+        "Who answers: omarchy (Omarchy's default agent, e.g. agy via ACP), auto (Claude Code, Codex on limit, or Omarchy ACP), claude or codex"),
+    Key("brain.omarchy_model", "brain.omarchy_model", "", _optional_model,
+        "Model for Omarchy's ACP agent (empty uses the agent's configured default)"),
+    Key("brain.effort", "effort", "low", _choice(*EFFORTS), "Claude / Omarchy ACP effort: low, medium, high, xhigh or max"),
     Key("brain.claude_model", "brain.claude_model", "haiku", _model,
         "Claude Code's --model: haiku, sonnet, opus, or a full model id"),
     Key("brain.codex_model", "brain.codex_model", "gpt-6-luna", _model, "Codex's model (codex exec -m)"),
