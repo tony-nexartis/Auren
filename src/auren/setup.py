@@ -497,10 +497,11 @@ def ask(a: argparse.Namespace, ui: Ui) -> Plan:
                     "  extension's page there, where you click Add.")
             plan.browser = "yes" if ui.confirm(f"Set up the browser tools in {kind.name}?", True) else "no"
 
-    # The AssemblyAI key: asked only when Auren has none (environment, secrets.env or the keyring).
-    if asking and not config.secret("ASSEMBLYAI_API_KEY"):
+    # Speech to text: skipped when Omarchy's Superwhisper is ready or an AssemblyAI key is already set.
+    from .ears import resolve_ears_backend
+    if asking and not config.secret("ASSEMBLYAI_API_KEY") and resolve_ears_backend() != "superwhisper":
         ui.step("Speech to text")
-        ui.note("  Auren hears you through AssemblyAI. Paste your API key (assemblyai.com, Dashboard → API Keys),\n"
+        ui.note("  Auren hears you through AssemblyAI (or Superwhisper if installed). Paste your AssemblyAI key,\n"
                 f"  or leave it empty and add it to {config.SECRETS} later.")
         plan.assemblyai_key = ui.secret("AssemblyAI API key", "paste the key, or press Enter to skip").strip()
 

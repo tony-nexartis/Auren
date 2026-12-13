@@ -206,11 +206,22 @@ def _shared(svc: str | None, mac: bool = False) -> list[Check]:
     """The checks that are the same on Omarchy and macOS: the speech key, the voice, the brains, the
     optional integrations."""
     out: list[Check] = []
+    # --- audio and speech (shared) ---
     g = "Audio"
+    from .ears import resolve_ears_backend
+    from .settings import load as load_settings
+    stt_mode = load_settings().get("listen.backend", "auto")
+    stt_backend = resolve_ears_backend(stt_mode)
     has_key = bool(secret("ASSEMBLYAI_API_KEY"))
-    out.append(Check(g, "speech-to-text key", OK, "AssemblyAI") if has_key else
-               Check(g, "speech-to-text key", FAIL, "no AssemblyAI key",
-                     f"add ASSEMBLYAI_API_KEY=… to {CONFIG_DIR / 'secrets.env'}"))
+    if stt_backend == "superwhisper" and shutil.which("superwhisper"):
+        out.append(Check(g, "speech-to-text", OK, f"Superwhisper ({shutil.which('superwhisper')})"))
+    elif has_key:
+        out.append(Check(g, "speech-to-text key", OK, "AssemblyAI"))
+    else:
+        stt_fix = (f"add ASSEMBLYAI_API_KEY=… to {CONFIG_DIR / 'secrets.env'}" if mac
+                   else f"install Superwhisper (omarchy install dictation superwhisper) or add ASSEMBLYAI_API_KEY=… to {CONFIG_DIR / 'secrets.env'}")
+        out.append(Check(g, "speech-to-text key", FAIL, "no AssemblyAI key" if mac else "no Superwhisper or AssemblyAI key",
+                         stt_fix))
     try:
         from .voice import VOICES, missing
         lost = missing()

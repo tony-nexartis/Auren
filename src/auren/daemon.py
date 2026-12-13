@@ -594,6 +594,8 @@ class Daemon:
                 asyncio.create_task(self.release())
         session = self.listening = Listening(self.vocab, on_level=self.level.set, on_end=ended if hands_free else None,
                                              audio=audio)
+        if hasattr(session, "backend_mode"):
+            session.backend_mode = self.settings.get("listen.backend", "auto")
         session.on_partial = lambda _text: self._show_listening(session, fresh)
         self._reminding = False
         try:

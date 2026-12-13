@@ -93,6 +93,7 @@ def defaults() -> dict:
             return None
 
     agent_file = HOME / ".config/omarchy/defaults/agent"
+    dictation_file = HOME / ".config/omarchy/defaults/dictation"
     editor_file = HOME / ".local/state/omarchy/defaults/editor"
     terminal = None
     if shutil.which("xdg-terminal-exec"):
@@ -102,6 +103,7 @@ def defaults() -> dict:
         "terminal": terminal,
         "editor": editor_file.read_text().strip() if editor_file.exists() else "nvim",
         "coding_agent": agent_file.read_text().strip() if agent_file.exists() else None,
+        "dictation": dictation_file.read_text().strip() if dictation_file.exists() else None,
         "file_manager": mime("inode/directory"),
         "pdf": mime("application/pdf"),
         "image": mime("image/png"),

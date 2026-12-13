@@ -35,6 +35,7 @@ import tomlkit
 
 from .config import CONFIG_FILE
 from .config import SETTINGS as LEGACY
+from .ears import EARS_BACKENDS
 from .safety import LEVELS as SAFETY_LEVELS
 from .voice import DEFAULT_VOICE, TUNING, VOICES
 
@@ -144,6 +145,8 @@ KEYS = [
         "Send by itself when you stop talking (false: after 3 s of quiet it reminds you to press Super+A, after 12 s it sends)"),
     Key("listen.autosend_after", "autosendAfter", 5, _number(1, 15),
         "With autosend on: seconds without new words before it sends, 1 to 15"),
+    Key("listen.backend", "listen.backend", "auto", _choice(*EARS_BACKENDS),
+        "Speech-to-text backend: auto (AssemblyAI if key is set, else Omarchy's Superwhisper), omarchy, superwhisper or assemblyai"),
     Key("brain.mode", "brain", "auto", _choice(*MODES), "Who answers: auto (Claude Code, Codex when Claude hits a limit), claude or codex"),
     Key("brain.effort", "effort", "low", _choice(*EFFORTS), "Claude's effort: low, medium, high, xhigh or max"),
     Key("brain.claude_model", "brain.claude_model", "haiku", _model,
