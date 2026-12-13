@@ -97,11 +97,18 @@ def defaults() -> dict:
     terminal = None
     if shutil.which("xdg-terminal-exec"):
         terminal = run(["xdg-terminal-exec", "--print-id"]).strip().removesuffix(".desktop")
+    theme = None
+    if shutil.which("omarchy"):
+        try:
+            theme = run(["omarchy", "theme", "current"]).strip() or None
+        except Exception:  # noqa: BLE001
+            theme = None
     return {
         "browser": run(["xdg-settings", "get", "default-web-browser"]).strip().removesuffix(".desktop"),
         "terminal": terminal,
         "editor": editor_file.read_text().strip() if editor_file.exists() else "nvim",
         "coding_agent": agent_file.read_text().strip() if agent_file.exists() else None,
+        "theme": theme,
         "file_manager": mime("inode/directory"),
         "pdf": mime("application/pdf"),
         "image": mime("image/png"),

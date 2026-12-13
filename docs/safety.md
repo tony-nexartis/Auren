@@ -4,7 +4,7 @@ Code: `src/auren/safety.py`, applied in the tool runtime `src/auren/tools.py` (i
 
 ## What counts as risky
 
-Reading anything, opening apps, URLs and files, moving and focusing windows, switching workspaces, screenshots, volume, brightness, media, notifications, reminders, toggles, prompting an agent, starting an agent or a job in Auren's own herdr workspace, closing Auren's own herdr tabs and safe shell commands **never ask**. The rest is risky, and each risky action has a *kind*:
+Reading anything, opening apps, URLs and files, moving and focusing windows, switching workspaces, screenshots, volume, brightness, media, notifications, reminders, toggles, Omarchy theme/power/UI/defaults tools, prompting an agent, starting an agent or a job in Auren's own herdr workspace, closing Auren's own herdr tabs and safe shell commands **never ask**. The rest is risky, and each risky action has a *kind*:
 
 | Kind | What |
 |---|---|

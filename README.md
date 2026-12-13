@@ -91,6 +91,7 @@ Things to try:
 
 - "Open Obsidian on workspace 2."
 - "Play some lofi on Spotify."
+- "Switch my Omarchy theme to Catppuccin Latte, or set power profile to balanced."
 - "Draw how login works in Excalidraw."
 - "Find the cheapest flight to Goa next Friday." (with the browser tools)
 - "Ask Codex to fix the failing tests in my project."
